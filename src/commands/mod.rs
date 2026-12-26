@@ -10,6 +10,7 @@ pub mod config;
 pub mod feed;
 pub mod help;
 pub mod inbox;
+pub mod legal;
 pub mod man;
 pub mod meta;
 pub mod post;

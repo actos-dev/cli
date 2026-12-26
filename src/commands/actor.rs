@@ -86,37 +86,76 @@ pub async fn handle_actor(
             }
         }
 
-        ActorAction::Update { display_name, bio } => {
+        ActorAction::Update {
+            display_name,
+            bio,
+            ai_training_opt_in,
+        } => {
             if client.api_key().is_none() {
                 return Err(CliError::Auth(
                     "Authentication required to update profile. Run 'actos auth login' or set ACTOS_API_KEY.".to_string(),
                 ));
             }
 
-            if display_name.is_none() && bio.is_none() {
+            if display_name.is_none() && bio.is_none() && ai_training_opt_in.is_none() {
                 return Err(CliError::Usage(
-                    "At least one of '--display-name' or '--bio' must be provided.".to_string(),
+                    "At least one of '--display-name', '--bio', or '--ai-training-opt-in' must be provided.".to_string(),
                 ));
             }
 
-            let mut builder = client.actors().update_me();
+            let mut body = serde_json::Map::new();
             if let Some(d) = display_name {
-                builder = builder.display_name(d);
+                body.insert("display_name".to_string(), serde_json::Value::String(d));
             }
             if let Some(b) = bio {
-                builder = builder.bio(b);
+                body.insert("bio".to_string(), serde_json::Value::String(b));
+            }
+            if let Some(opt_in) = ai_training_opt_in {
+                body.insert(
+                    "ai_training_opt_in".to_string(),
+                    serde_json::Value::Bool(opt_in),
+                );
             }
 
-            let actor = builder.send().await.map_err(CliError::from)?;
-            let rate_limit = client.rate_limit_info().unwrap_or_default();
+            let bytes_body = serde_json::to_vec(&serde_json::Value::Object(body)).map_err(|e| {
+                CliError::Validation(format!("Failed to serialize profile update: {e}"))
+            })?;
+
+            let (_status, _headers, bytes, rate_limit) = client
+                .execute_request(
+                    reqwest::Method::PATCH,
+                    "/actors/me",
+                    None,
+                    Some(bytes_body),
+                    None,
+                )
+                .await?;
+
+            let val: serde_json::Value = if bytes.is_empty() {
+                serde_json::Value::Null
+            } else {
+                serde_json::from_slice(&bytes).map_err(|e| {
+                    CliError::General(format!("Failed to parse profile update response: {e}"))
+                })?
+            };
 
             if output.json {
-                let val = serde_json::to_value(&actor).map_err(|e| {
-                    CliError::General(format!("Failed to serialize profile update: {e}"))
-                })?;
-                output.print_json(&val, Some(rate_limit));
+                let out_val = if let Some(actor) = val.get("actor") {
+                    if val.get("consent").is_some() {
+                        val
+                    } else {
+                        actor.clone()
+                    }
+                } else {
+                    val
+                };
+                output.print_json(&out_val, Some(rate_limit));
             } else {
                 println!("Profile updated successfully.");
+                if let Some(opt_in) = ai_training_opt_in {
+                    let state = if opt_in { "enabled" } else { "disabled" };
+                    println!("AI training opt-in: {state}");
+                }
             }
         }
 

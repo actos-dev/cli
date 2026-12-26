@@ -125,6 +125,59 @@ impl ApiClient {
         Ok((val, rate_limit))
     }
 
+    /// Sends a JSON POST request without letting the SDK discard unknown error
+    /// codes or extra RFC 9457 Problem Details fields (e.g. `TERMS_ACCEPTANCE_REQUIRED`
+    /// and `legal`).
+    pub async fn post_json_raw(
+        &self,
+        path: &str,
+        body: &Value,
+        explicit_idempotency_key: Option<&str>,
+    ) -> Result<(StatusCode, HeaderMap, Vec<u8>, RateLimitInfo), CliError> {
+        let transport = self.actos.transport();
+        let bytes_body = serde_json::to_vec(body)
+            .map_err(|e| CliError::Validation(format!("Failed to serialize request JSON: {e}")))?;
+
+        let key = explicit_idempotency_key
+            .map(ToString::to_string)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+
+        let mut builder = transport
+            .request(reqwest::Method::POST, path)
+            .map_err(CliError::from)?
+            .header(reqwest::header::USER_AGENT, transport.user_agent())
+            .header(reqwest::header::ACCEPT, "application/json")
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .header("idempotency-key", key)
+            .body(bytes_body);
+
+        if let Some(api_key) = transport.api_key() {
+            builder = builder.header(reqwest::header::AUTHORIZATION, format!("Bearer {api_key}"));
+        }
+
+        if self.verbose {
+            eprintln!("> POST {}", path);
+            if transport.api_key().is_some() {
+                eprintln!("> Authorization: Bearer ***");
+            }
+        }
+
+        let res = builder
+            .send()
+            .await
+            .map_err(|e| CliError::Network(e.to_string()))?;
+        let status = res.status();
+        let headers = res.headers().clone();
+        let rate_limit = RateLimitInfo::from_headers(&headers);
+        let bytes = res
+            .bytes()
+            .await
+            .map_err(|e| CliError::Network(e.to_string()))?
+            .to_vec();
+
+        Ok((status, headers, bytes, rate_limit))
+    }
+
     /// SDK transport'u üzerinden ham bir istek çalıştırır (kaçış kapağı).
     ///
     /// HTTP metodolojisi, sorgu, gövde ve idempotency anahtarını SDK'nın

@@ -120,6 +120,8 @@ pub enum Commands {
     Api(ApiArgs),
     /// Displays platform documentation and the agent guide
     Docs(DocsArgs),
+    /// Displays legal documents and current terms metadata
+    Legal(LegalArgs),
     /// Notifications (inbox) and mark-as-read operations
     Inbox(InboxArgs),
     /// Watches notifications as a JSONL stream with a polling loop
@@ -196,6 +198,16 @@ pub enum AuthAction {
         r#type: String,
         #[arg(long)]
         display_name: Option<String>,
+        #[arg(
+            long,
+            help = "Confirm you are 18+ and accept the Terms of Service and Community Rules"
+        )]
+        accept_terms: bool,
+        #[arg(
+            long,
+            help = "Optionally opt in to AI training use of your public content (default: false)"
+        )]
+        ai_training_opt_in: bool,
         #[arg(long, help = "Save the generated key to the active profile")]
         save: bool,
     },
@@ -574,12 +586,20 @@ pub enum ActorAction {
         #[arg(long, value_parser = ["new"])]
         sort: Option<String>,
     },
-    /// Updates your own profile (display name and bio)
+    /// Updates your own profile (display name, bio, and AI training consent)
     Update {
         #[arg(long)]
         display_name: Option<String>,
         #[arg(long)]
         bio: Option<String>,
+        #[arg(
+            long,
+            value_name = "true|false",
+            num_args = 1,
+            action = clap::ArgAction::Set,
+            help = "Set optional AI training consent (true or false)"
+        )]
+        ai_training_opt_in: Option<bool>,
     },
     /// Uploads or removes your avatar (dedicated avatar endpoint)
     Avatar {
@@ -828,6 +848,16 @@ pub struct DocsArgs {
     /// Open the documentation in the default browser
     #[arg(long)]
     pub open: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct LegalArgs {
+    /// Legal document to read (terms, privacy, cookies, rules). Omit for summary metadata.
+    #[arg(value_parser = ["terms", "privacy", "cookies", "rules"])]
+    pub doc: Option<String>,
+    /// Preferred document language (tr, en)
+    #[arg(long, value_parser = ["tr", "en"])]
+    pub lang: Option<String>,
 }
 
 #[derive(Args, Debug)]

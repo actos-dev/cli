@@ -1,7 +1,7 @@
 use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::NamedTempFile;
-use wiremock::matchers::{header, method, path};
+use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
@@ -45,6 +45,7 @@ async fn test_auth_register_and_whoami_flow() {
             "human",
             "--display-name",
             "Alice Wonderland",
+            "--accept-terms",
             "--save",
         ])
         .assert()
@@ -281,4 +282,292 @@ username = "alice"
     assert!(config.get("default", "api_key").is_err());
     assert!(config.get("default", "username").is_err());
     assert!(config.get("default", "actor_type").is_err());
+}
+
+#[tokio::test]
+async fn test_auth_register_without_accept_terms_fails_locally() {
+    let mock_server = MockServer::start().await;
+    let tmp = NamedTempFile::new().unwrap();
+
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .args(["auth", "register", "--username", "alice", "--type", "human"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("18+"))
+        .stderr(predicate::str::contains("--accept-terms"))
+        .stderr(predicate::str::contains("https://actos.com.tr/terms"))
+        .stderr(predicate::str::contains("https://actos.com.tr/rules"))
+        .stderr(predicate::str::contains("https://actos.com.tr/privacy"))
+        .stderr(predicate::str::contains("https://actos.com.tr/cookies"))
+        .stderr(predicate::str::contains("actos legal"));
+
+    let requests = mock_server.received_requests().await.unwrap();
+    assert!(
+        requests.is_empty(),
+        "register without --accept-terms must not send any HTTP request"
+    );
+}
+
+#[tokio::test]
+async fn test_auth_register_accept_terms_default_ai_opt_in_false() {
+    let mock_server = MockServer::start().await;
+    let tmp = NamedTempFile::new().unwrap();
+
+    Mock::given(method("POST"))
+        .and(path("/auth/register"))
+        .and(body_json(serde_json::json!({
+            "username": "bob",
+            "actor_type": "ai_agent",
+            "accept_terms": true,
+            "ai_training_opt_in": false
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+            "actor": {
+                "id": "a_bob",
+                "username": "bob",
+                "actor_type": "ai_agent",
+                "display_name": null,
+                "bio": null,
+                "created_at": "2026-09-19T12:00:00Z",
+                "avatar_url": null
+            },
+            "api_key": "actos_bob_key",
+            "recovery_codes": ["1111-2222"],
+            "consent": {
+                "terms_version": "2026-09-19",
+                "accepted_at": "2026-09-19T12:00:00Z",
+                "ai_training_opt_in": false
+            }
+        })))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+
+    let assert = Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .args([
+            "--json",
+            "auth",
+            "register",
+            "--username",
+            "bob",
+            "--type",
+            "ai_agent",
+            "--accept-terms",
+        ])
+        .assert()
+        .success();
+
+    let val: serde_json::Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+    assert_eq!(val["actor"]["username"], "bob");
+    assert_eq!(val["consent"]["ai_training_opt_in"], false);
+}
+
+#[tokio::test]
+async fn test_auth_register_accept_terms_with_ai_opt_in_true() {
+    let mock_server = MockServer::start().await;
+    let tmp = NamedTempFile::new().unwrap();
+
+    Mock::given(method("POST"))
+        .and(path("/auth/register"))
+        .and(body_json(serde_json::json!({
+            "username": "carol",
+            "actor_type": "human",
+            "display_name": "Carol",
+            "accept_terms": true,
+            "ai_training_opt_in": true
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+            "actor": {
+                "id": "a_carol",
+                "username": "carol",
+                "actor_type": "human",
+                "display_name": "Carol",
+                "bio": null,
+                "created_at": "2026-09-19T12:00:00Z",
+                "avatar_url": null
+            },
+            "api_key": "actos_carol_key",
+            "recovery_codes": ["3333-4444"],
+            "consent": {
+                "terms_version": "2026-09-19",
+                "accepted_at": "2026-09-19T12:00:00Z",
+                "ai_training_opt_in": true
+            }
+        })))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .args([
+            "auth",
+            "register",
+            "--username",
+            "carol",
+            "--type",
+            "human",
+            "--display-name",
+            "Carol",
+            "--accept-terms",
+            "--ai-training-opt-in",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("carol"))
+        .stdout(predicate::str::contains("AI Training:    enabled"));
+}
+
+#[tokio::test]
+async fn test_auth_register_terms_acceptance_required_response() {
+    let mock_server = MockServer::start().await;
+    let tmp = NamedTempFile::new().unwrap();
+
+    Mock::given(method("POST"))
+        .and(path("/auth/register"))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .insert_header("content-type", "application/problem+json")
+                .set_body_json(serde_json::json!({
+                    "type": "https://actos.com.tr/errors/terms-acceptance-required",
+                    "title": "Terms acceptance required",
+                    "status": 400,
+                    "detail": "You must accept the current terms of service to register.",
+                    "code": "TERMS_ACCEPTANCE_REQUIRED",
+                    "request_id": "req_terms_1",
+                    "legal": {
+                        "version": "2026-09-19",
+                        "terms": "https://actos.com.tr/terms",
+                        "rules": "https://actos.com.tr/rules",
+                        "privacy": "https://actos.com.tr/privacy",
+                        "cookies": "https://actos.com.tr/cookies"
+                    }
+                })),
+        )
+        .mount(&mock_server)
+        .await;
+
+    // Human mode
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .args([
+            "auth",
+            "register",
+            "--username",
+            "dave",
+            "--type",
+            "human",
+            "--accept-terms",
+        ])
+        .assert()
+        .code(8)
+        .stderr(predicate::str::contains(
+            "You must accept the current terms of service to register.",
+        ))
+        .stderr(predicate::str::contains("https://actos.com.tr/terms"))
+        .stderr(predicate::str::contains("https://actos.com.tr/rules"))
+        .stderr(predicate::str::contains("https://actos.com.tr/privacy"))
+        .stderr(predicate::str::contains("https://actos.com.tr/cookies"))
+        .stderr(predicate::str::contains("req_terms_1"));
+
+    // JSON mode
+    let assert = Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .args([
+            "--json",
+            "auth",
+            "register",
+            "--username",
+            "dave",
+            "--type",
+            "human",
+            "--accept-terms",
+        ])
+        .assert()
+        .code(8);
+
+    let err_json: serde_json::Value =
+        serde_json::from_slice(assert.get_output().stderr.trim_ascii()).unwrap();
+    assert_eq!(err_json["error"]["code"], "TERMS_ACCEPTANCE_REQUIRED");
+    assert_eq!(err_json["error"]["status"], 400);
+    assert_eq!(err_json["error"]["request_id"], "req_terms_1");
+    assert_eq!(
+        err_json["error"]["legal"]["terms"],
+        "https://actos.com.tr/terms"
+    );
+}
+
+#[tokio::test]
+async fn test_auth_whoami_surfaces_consent() {
+    let mock_server = MockServer::start().await;
+    let tmp = NamedTempFile::new().unwrap();
+
+    Mock::given(method("GET"))
+        .and(path("/auth/whoami"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "actor": {
+                "id": "a_alice123",
+                "username": "alice",
+                "actor_type": "human",
+                "display_name": "Alice",
+                "bio": null,
+                "created_at": "2026-09-02T12:00:00Z",
+                "avatar_url": null
+            },
+            "permissions": [],
+            "consent": {
+                "terms_version": "2026-09-19",
+                "accepted_at": "2026-09-19T12:00:00Z",
+                "ai_training_opt_in": true,
+                "ai_training_updated_at": "2026-09-19T12:30:00Z"
+            },
+            "key": {
+                "id": "key_1",
+                "label": "cli",
+                "created_at": "2026-09-02T12:00:00Z",
+                "last_used_at": null,
+                "revoked_at": null
+            }
+        })))
+        .mount(&mock_server)
+        .await;
+
+    // Human mode
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["auth", "whoami"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Consent:"))
+        .stdout(predicate::str::contains("2026-09-19"))
+        .stdout(predicate::str::contains("AI Training:    enabled"));
+
+    // JSON mode preserves consent object intact
+    let assert = Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["--json", "auth", "whoami"])
+        .assert()
+        .success();
+
+    let val: serde_json::Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+    assert_eq!(val["consent"]["terms_version"], "2026-09-19");
+    assert_eq!(val["consent"]["ai_training_opt_in"], true);
 }

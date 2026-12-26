@@ -18,6 +18,37 @@ pub struct RateLimitInfo {
     pub reset: Option<u64>,
 }
 
+impl RateLimitInfo {
+    /// Parses rate limit headers (`x-ratelimit-limit`, `x-ratelimit-remaining`, `x-ratelimit-reset`)
+    /// from an HTTP [`HeaderMap`].
+    #[must_use]
+    pub fn from_headers(headers: &HeaderMap) -> Self {
+        let limit = headers
+            .get("x-ratelimit-limit")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u32>().ok());
+        let remaining = headers
+            .get("x-ratelimit-remaining")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u32>().ok());
+        let reset = headers
+            .get("x-ratelimit-reset")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| {
+                let trimmed = s.trim();
+                trimmed
+                    .parse::<u64>()
+                    .ok()
+                    .or_else(|| trimmed.parse::<f64>().ok().map(|f| f.ceil() as u64))
+            });
+        Self {
+            limit,
+            remaining,
+            reset,
+        }
+    }
+}
+
 impl From<actos_sdk::RateLimit> for RateLimitInfo {
     fn from(rl: actos_sdk::RateLimit) -> Self {
         Self {
@@ -99,6 +130,91 @@ pub struct ProblemDetails {
     pub code: Option<actos_sdk::actos_types::ErrorCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legal: Option<serde_json::Value>,
+}
+
+/// Extracts `(label, url)` pairs from a legal metadata JSON payload.
+/// Supports flat objects (`{"terms": "https://..."}`, `{"terms_url": "https://..."}`),
+/// nested `urls` / `links` / `documents` maps, and arrays of `{id|name|doc, url}`.
+pub fn extract_legal_links(legal: &serde_json::Value) -> Vec<(String, String)> {
+    const KNOWN_KEYS: &[&str] = &["terms", "rules", "privacy", "cookies"];
+    let mut links = Vec::new();
+
+    let Some(obj) = legal.as_object() else {
+        return links;
+    };
+
+    let push_unique = |out: &mut Vec<(String, String)>, key: &str, url: &str| {
+        let normalized = key.strip_suffix("_url").unwrap_or(key);
+        if !url.trim().is_empty() && !out.iter().any(|(k, _)| k == normalized) {
+            out.push((normalized.to_string(), url.trim().to_string()));
+        }
+    };
+
+    // Prefer known document ordering first across flat or nested containers.
+    let containers: Vec<&serde_json::Map<String, serde_json::Value>> = [
+        Some(obj),
+        obj.get("urls").and_then(|v| v.as_object()),
+        obj.get("links").and_then(|v| v.as_object()),
+        obj.get("documents").and_then(|v| v.as_object()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    for key in KNOWN_KEYS {
+        let key_url = format!("{key}_url");
+        for container in &containers {
+            if let Some(url) = container.get(*key).and_then(|v| v.as_str()) {
+                push_unique(&mut links, key, url);
+                break;
+            }
+            if let Some(url) = container.get(&key_url).and_then(|v| v.as_str()) {
+                push_unique(&mut links, key, url);
+                break;
+            }
+            if let Some(url) = container
+                .get(*key)
+                .and_then(|v| v.get("url"))
+                .and_then(|v| v.as_str())
+            {
+                push_unique(&mut links, key, url);
+                break;
+            }
+        }
+    }
+
+    // Handle `documents` as an array of objects.
+    if let Some(arr) = obj.get("documents").and_then(|v| v.as_array()) {
+        for item in arr {
+            let name = item
+                .get("id")
+                .or_else(|| item.get("doc"))
+                .or_else(|| item.get("name"))
+                .and_then(|v| v.as_str());
+            let url = item.get("url").and_then(|v| v.as_str());
+            if let (Some(n), Some(u)) = (name, url) {
+                push_unique(&mut links, n, u);
+            }
+        }
+    }
+
+    // Include any additional URL strings not already captured.
+    for container in &containers {
+        for (k, v) in *container {
+            if matches!(k.as_str(), "version" | "effective_date" | "lang") {
+                continue;
+            }
+            if let Some(url) = v.as_str()
+                && (url.starts_with("http://") || url.starts_with("https://"))
+            {
+                push_unique(&mut links, k, url);
+            }
+        }
+    }
+
+    links
 }
 
 /// CLI çalışma zamanı hataları.
@@ -111,6 +227,12 @@ pub enum CliError {
     Gone(String),
     Conflict(String),
     Validation(String),
+    TermsAcceptanceRequired {
+        message: String,
+        status: u16,
+        request_id: Option<String>,
+        legal: Option<serde_json::Value>,
+    },
     RateLimited {
         message: String,
         retry_after: Option<u64>,
@@ -139,7 +261,7 @@ impl CliError {
             Self::NotFound(_) => ExitCode::NotFound,
             Self::Gone(_) => ExitCode::Gone,
             Self::Conflict(_) => ExitCode::Conflict,
-            Self::Validation(_) => ExitCode::ValidationError,
+            Self::Validation(_) | Self::TermsAcceptanceRequired { .. } => ExitCode::ValidationError,
             Self::RateLimited { .. } => ExitCode::RateLimited,
             Self::Server(_) => ExitCode::ServerError,
             Self::Network(_) => ExitCode::NetworkError,
@@ -164,7 +286,7 @@ impl CliError {
     #[must_use]
     pub const fn error_code(&self) -> actos_sdk::actos_types::ErrorCode {
         match self {
-            Self::Usage(_) | Self::Validation(_) => {
+            Self::Usage(_) | Self::Validation(_) | Self::TermsAcceptanceRequired { .. } => {
                 actos_sdk::actos_types::ErrorCode::ValidationFailed
             }
             Self::Auth(_) => actos_sdk::actos_types::ErrorCode::MissingCredentials,
@@ -194,14 +316,16 @@ impl CliError {
             | Self::Network(m)
             | Self::General(m)
             | Self::Io(m) => m.as_str(),
-            Self::RateLimited { message, .. } | Self::Api { message, .. } => message.as_str(),
+            Self::TermsAcceptanceRequired { message, .. }
+            | Self::RateLimited { message, .. }
+            | Self::Api { message, .. } => message.as_str(),
         }
     }
 
     #[must_use]
     pub const fn status(&self) -> u16 {
         match self {
-            Self::Api { status, .. } => *status,
+            Self::TermsAcceptanceRequired { status, .. } | Self::Api { status, .. } => *status,
             _ => self.error_code().http_status(),
         }
     }
@@ -209,9 +333,9 @@ impl CliError {
     #[must_use]
     pub fn request_id(&self) -> Option<&str> {
         match self {
-            Self::RateLimited { request_id, .. } | Self::Api { request_id, .. } => {
-                request_id.as_deref()
-            }
+            Self::TermsAcceptanceRequired { request_id, .. }
+            | Self::RateLimited { request_id, .. }
+            | Self::Api { request_id, .. } => request_id.as_deref(),
             _ => None,
         }
     }
@@ -230,7 +354,21 @@ impl CliError {
         headers: &HeaderMap,
         bytes: &[u8],
     ) -> Self {
-        let problem: Option<ProblemDetails> = serde_json::from_slice(bytes).ok();
+        #[derive(Deserialize, Default)]
+        struct RawProblemDetails {
+            #[serde(default)]
+            title: Option<String>,
+            #[serde(default)]
+            detail: Option<String>,
+            #[serde(default)]
+            code: Option<String>,
+            #[serde(default)]
+            request_id: Option<String>,
+            #[serde(default)]
+            legal: Option<serde_json::Value>,
+        }
+
+        let problem: Option<RawProblemDetails> = serde_json::from_slice(bytes).ok();
 
         let request_id = problem
             .as_ref()
@@ -247,22 +385,9 @@ impl CliError {
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.parse::<u64>().ok());
 
-        let code = problem
-            .as_ref()
-            .and_then(|p| p.code)
-            .unwrap_or_else(|| match status.as_u16() {
-                400 => actos_sdk::actos_types::ErrorCode::ValidationFailed,
-                401 => actos_sdk::actos_types::ErrorCode::MissingCredentials,
-                403 => actos_sdk::actos_types::ErrorCode::Forbidden,
-                404 => actos_sdk::actos_types::ErrorCode::NotFound,
-                409 => actos_sdk::actos_types::ErrorCode::Conflict,
-                410 => actos_sdk::actos_types::ErrorCode::Gone,
-                415 => actos_sdk::actos_types::ErrorCode::UnsupportedMedia,
-                429 => actos_sdk::actos_types::ErrorCode::RateLimited,
-                _ => actos_sdk::actos_types::ErrorCode::Internal,
-            });
+        let raw_code = problem.as_ref().and_then(|p| p.code.as_deref());
 
-        let message = problem
+        let base_message = problem
             .as_ref()
             .and_then(|p| p.detail.clone().or_else(|| p.title.clone()))
             .unwrap_or_else(|| {
@@ -278,16 +403,53 @@ impl CliError {
                 }
             });
 
+        if raw_code == Some("TERMS_ACCEPTANCE_REQUIRED") {
+            let legal = problem.and_then(|p| p.legal);
+            let mut message = base_message;
+            if let Some(ref legal_val) = legal {
+                let links = extract_legal_links(legal_val);
+                if !links.is_empty() {
+                    message.push_str("\nLegal documents:");
+                    for (name, url) in links {
+                        message.push_str(&format!("\n  {name}: {url}"));
+                    }
+                }
+            }
+            message.push_str(
+                "\nPass '--accept-terms' to confirm you are 18+ and accept the Terms of Service and Community Rules. Run 'actos legal' to read them.",
+            );
+            return Self::TermsAcceptanceRequired {
+                message,
+                status: status.as_u16(),
+                request_id,
+                legal,
+            };
+        }
+
+        let code = raw_code
+            .and_then(|c| serde_json::from_value(serde_json::Value::String(c.to_string())).ok())
+            .unwrap_or_else(|| match status.as_u16() {
+                400 => actos_sdk::actos_types::ErrorCode::ValidationFailed,
+                401 => actos_sdk::actos_types::ErrorCode::MissingCredentials,
+                403 => actos_sdk::actos_types::ErrorCode::Forbidden,
+                404 => actos_sdk::actos_types::ErrorCode::NotFound,
+                409 => actos_sdk::actos_types::ErrorCode::Conflict,
+                410 => actos_sdk::actos_types::ErrorCode::Gone,
+                415 => actos_sdk::actos_types::ErrorCode::UnsupportedMedia,
+                429 => actos_sdk::actos_types::ErrorCode::RateLimited,
+                _ => actos_sdk::actos_types::ErrorCode::Internal,
+            });
+
         if code == actos_sdk::actos_types::ErrorCode::RateLimited {
             Self::RateLimited {
-                message,
+                message: base_message,
                 retry_after,
                 request_id,
             }
         } else {
             Self::Api {
                 code,
-                message,
+                message: base_message,
                 status: status.as_u16(),
                 request_id,
                 retry_after,
@@ -298,10 +460,15 @@ impl CliError {
     /// Hatayı stderr'e basar (`PLAN.md` §2 Ajan Sözleşmesi kural 1 ve 2).
     pub fn render(&self, json: bool) {
         if json {
-            let error_code = self.error_code();
-            let code_str = match serde_json::to_string(&error_code) {
-                Ok(s) => s.trim_matches('"').to_string(),
-                Err(_) => "INTERNAL".to_string(),
+            let code_str = match self {
+                Self::TermsAcceptanceRequired { .. } => "TERMS_ACCEPTANCE_REQUIRED".to_string(),
+                _ => {
+                    let error_code = self.error_code();
+                    match serde_json::to_string(&error_code) {
+                        Ok(s) => s.trim_matches('"').to_string(),
+                        Err(_) => "INTERNAL".to_string(),
+                    }
+                }
             };
             let status = self.status();
             let mut err_val = serde_json::json!({
@@ -320,6 +487,14 @@ impl CliError {
                 && let Some(map) = err_val.as_object_mut()
             {
                 map.insert("retry_after".to_string(), serde_json::json!(retry));
+            }
+
+            if let Self::TermsAcceptanceRequired {
+                legal: Some(legal), ..
+            } = self
+                && let Some(map) = err_val.as_object_mut()
+            {
+                map.insert("legal".to_string(), legal.clone());
             }
 
             let val = serde_json::json!({ "error": err_val });
