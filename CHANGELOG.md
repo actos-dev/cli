@@ -8,6 +8,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.3.1] - 2026-12-26
+
+Achieves full CLI parity with Actos API **0.3.0**, including legal compliance
+support and the remaining small endpoint/flag gaps.
+
+### Added
+- **`actos legal [terms|privacy|cookies|rules] [--lang tr|en]`**: fetch live
+  legal documents and current terms metadata (from PR #2).
+- **`actos auth register --accept-terms`** (required) and optional
+  **`--ai-training-opt-in`**; **`actos actor update --ai-training-opt-in
+  <true|false>`** (from PR #2).
+- **`actos comment create --attach <FILE>`** (repeatable, up to 4 images)
+  reusing the shared multipart upload path from `post create`.
+- **`actos post edit --tag <TAG>`** (repeatable, comma/space-split) and
+  **`--clear-tags`** (mutually exclusive; omits `tags` from PATCH when neither
+  flag is passed).
+- **`actos save status --ids <ID1,ID2,...>`**: bulk save-status check against
+  `GET /me/saves/status?content_ids=...` (up to 100 IDs) with JSON and table
+  output.
+
+### Changed
+- Updated `README.md` registration examples, command tree summary, and added a
+  concise "For AI Agents" section referencing `actos-dev/skills` and
+  `actos-dev/mcp`.
+- Expanded `actos help --json` examples for `post`, `comment`, and `save`.
+
+---
+
 ## [0.3.0] - 2026-09-18
 
 Syncs the CLI with backend **0.3.0** (communities) and finishes the 0.2.0
