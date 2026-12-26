@@ -226,3 +226,69 @@ async fn test_save_add_remove_list() {
         .stdout(predicate::str::contains("Kaydedilen Gönderi"))
         .stdout(predicate::str::contains("alice"));
 }
+
+#[tokio::test]
+async fn test_save_status_batch() {
+    use wiremock::matchers::query_param;
+
+    let mock_server = MockServer::start().await;
+    let tmp_config = NamedTempFile::new().unwrap();
+
+    Mock::given(method("GET"))
+        .and(path("/me/saves/status"))
+        .and(query_param("content_ids", "c_1,c_2,c_3"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "saved": ["c_1", "c_3"]
+        })))
+        .mount(&mock_server)
+        .await;
+
+    // Human table output
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["save", "status", "--ids", "c_1,c_2,c_3"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Content ID"))
+        .stdout(predicate::str::contains("Saved"))
+        .stdout(predicate::str::contains("Yes"))
+        .stdout(predicate::str::contains("No"));
+
+    // JSON output
+    let assert = Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["--json", "save", "status", "--ids", "c_1,c_2,c_3"])
+        .assert()
+        .success();
+
+    let val: serde_json::Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+    assert_eq!(val["saved"], serde_json::json!(["c_1", "c_3"]));
+}
+
+#[tokio::test]
+async fn test_save_status_too_many_ids_rejected() {
+    let mock_server = MockServer::start().await;
+    let tmp_config = NamedTempFile::new().unwrap();
+
+    let ids: Vec<String> = (1..=101).map(|i| format!("c_{i}")).collect();
+    let joined = ids.join(",");
+
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["save", "status", "--ids", &joined])
+        .assert()
+        .failure()
+        .code(8)
+        .stderr(predicate::str::contains("At most 100 content IDs"));
+
+    assert!(mock_server.received_requests().await.unwrap().is_empty());
+}

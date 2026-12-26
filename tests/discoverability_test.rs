@@ -67,6 +67,39 @@ fn test_help_json_schema_completeness() {
             "Command tree missing subcommand '{exp}'"
         );
     }
+
+    // Verify API-parity flags/subcommands appear in machine-readable schema
+    fn find_sub<'a>(cmd: &'a Value, name: &str) -> &'a Value {
+        cmd["subcommands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)
+            .unwrap_or_else(|| panic!("Missing subcommand '{name}'"))
+    }
+    let has_arg = |cmd: &Value, long: &str| {
+        cmd["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["long"] == long)
+    };
+
+    let post_edit = find_sub(find_sub(&schema["command"], "post"), "edit");
+    assert!(has_arg(post_edit, "tag"), "post edit missing --tag");
+    assert!(
+        has_arg(post_edit, "clear-tags"),
+        "post edit missing --clear-tags"
+    );
+
+    let comment_create = find_sub(find_sub(&schema["command"], "comment"), "create");
+    assert!(
+        has_arg(comment_create, "attach"),
+        "comment create missing --attach"
+    );
+
+    let save_status = find_sub(find_sub(&schema["command"], "save"), "status");
+    assert!(has_arg(save_status, "ids"), "save status missing --ids");
 }
 
 #[test]

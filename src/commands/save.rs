@@ -107,6 +107,55 @@ pub async fn handle_save(
                 println!("{table}");
             }
         }
+
+        SaveAction::Status { ids } => {
+            let parsed_ids: Vec<String> = ids
+                .split(',')
+                .map(|s| parse_content_id(s.trim()))
+                .filter(|s| !s.is_empty())
+                .collect();
+
+            if parsed_ids.is_empty() {
+                return Err(CliError::Usage(
+                    "Pass at least one content ID via '--ids'.".to_string(),
+                ));
+            }
+            if parsed_ids.len() > 100 {
+                return Err(CliError::Validation(
+                    "At most 100 content IDs can be queried at once.".to_string(),
+                ));
+            }
+
+            let joined_ids = parsed_ids.join(",");
+            let query = [("content_ids", joined_ids.as_str())];
+            let (val, rate_limit) = client.get_json("/me/saves/status", Some(&query)).await?;
+
+            if output.json {
+                output.print_json(&val, Some(rate_limit));
+            } else {
+                let saved_arr = val
+                    .get("saved")
+                    .and_then(|v| v.as_array())
+                    .ok_or_else(|| CliError::General("Invalid save status response".to_string()))?;
+                let saved_set: std::collections::HashSet<&str> =
+                    saved_arr.iter().filter_map(|v| v.as_str()).collect();
+
+                let mut table = Table::new();
+                table.load_preset(UTF8_FULL);
+                table.set_header(vec!["Content ID", "Saved"]);
+
+                for id in &parsed_ids {
+                    let state = if saved_set.contains(id.as_str()) {
+                        "Yes"
+                    } else {
+                        "No"
+                    };
+                    table.add_row(vec![id.as_str(), state]);
+                }
+
+                println!("{table}");
+            }
+        }
     }
 
     Ok(())

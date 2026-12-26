@@ -223,16 +223,37 @@ pub async fn handle_post(
             }
         }
 
-        PostAction::Edit { id, title, body } => {
+        PostAction::Edit {
+            id,
+            title,
+            body,
+            tags,
+            clear_tags,
+        } => {
             if client.api_key().is_none() {
                 return Err(CliError::Auth(
                     "Authentication required to edit a post.".to_string(),
                 ));
             }
 
-            if title.is_none() && body.is_none() {
+            let tags_patch: Option<Vec<String>> = if clear_tags {
+                Some(Vec::new())
+            } else if !tags.is_empty() {
+                let parsed = split_tags(&tags);
+                if parsed.is_empty() {
+                    return Err(CliError::Usage(
+                        "No valid tags provided. Use '--clear-tags' to remove all tags."
+                            .to_string(),
+                    ));
+                }
+                Some(parsed)
+            } else {
+                None
+            };
+
+            if title.is_none() && body.is_none() && tags_patch.is_none() {
                 return Err(CliError::Usage(
-                    "At least one of '--title' or '--body' must be provided for editing."
+                    "At least one of '--title', '--body', '--tag', or '--clear-tags' must be provided for editing."
                         .to_string(),
                 ));
             }
@@ -244,20 +265,30 @@ pub async fn handle_post(
                 None
             };
 
-            let mut builder = client.posts().update(&content_id);
+            let mut patch_map = serde_json::Map::new();
             if let Some(t) = title {
-                builder = builder.title(t);
+                patch_map.insert("title".to_string(), serde_json::Value::String(t));
             }
             if let Some(rb) = resolved_body {
-                builder = builder.body(rb);
+                patch_map.insert("body".to_string(), serde_json::Value::String(rb));
+            }
+            if let Some(t_list) = tags_patch {
+                patch_map.insert("tags".to_string(), json!(t_list));
             }
 
-            let post = builder.send().await.map_err(CliError::from)?;
-            let rl = client.rate_limit_info().unwrap_or_default();
+            let bytes_body =
+                serde_json::to_vec(&serde_json::Value::Object(patch_map)).map_err(|e| {
+                    CliError::Validation(format!("Failed to serialize post patch: {e}"))
+                })?;
+            let path = format!("/posts/{content_id}");
+            let (_status, _headers, bytes, rl) = client
+                .execute_request(reqwest::Method::PATCH, &path, None, Some(bytes_body), None)
+                .await?;
+
+            let val: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|e| CliError::General(format!("Failed to parse post response: {e}")))?;
 
             if output.json {
-                let val = serde_json::to_value(&post)
-                    .map_err(|e| CliError::General(format!("Failed to serialize post: {e}")))?;
                 output.print_json(&val, Some(rl));
             } else {
                 println!("Post '{content_id}' updated successfully.");

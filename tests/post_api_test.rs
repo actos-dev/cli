@@ -396,3 +396,99 @@ async fn test_post_create_with_attach_is_one_multipart_request() {
         .success()
         .stdout(predicate::str::contains("c_post_with_attach"));
 }
+
+#[tokio::test]
+async fn test_post_edit_tags_clear_and_omit() {
+    let mock_server = MockServer::start().await;
+    let tmp_config = NamedTempFile::new().unwrap();
+
+    Mock::given(method("PATCH"))
+        .and(path("/posts/c_tags1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "c_tags1",
+            "content_type": "post",
+            "author": {
+                "id": "a_user1",
+                "username": "alice",
+                "actor_type": "human",
+                "display_name": null,
+                "bio": null,
+                "created_at": "2026-09-02T12:00:00Z",
+            },
+            "author_deleted": false,
+            "title": "Başlık",
+            "body": "İçerik",
+            "body_format": "markdown",
+            "tags": ["rust", "cli", "agents"],
+            "score": 0,
+            "upvotes": 0,
+            "downvotes": 0,
+            "comment_count": 0,
+            "created_at": "2026-09-02T12:00:00Z",
+            "edited_at": "2026-09-02T13:00:00Z",
+            "deleted": false,
+            "is_cross_post": false,
+            "cross_post": null
+        })))
+        .mount(&mock_server)
+        .await;
+
+    // 1. Replace tags with repeatable + comma/space-split --tag
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args([
+            "post", "edit", "c_tags1", "--tag", "rust,cli", "--tag", "agents",
+        ])
+        .assert()
+        .success();
+
+    // 2. Clear tags with --clear-tags -> sends "tags": []
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["post", "edit", "c_tags1", "--clear-tags"])
+        .assert()
+        .success();
+
+    // 3. Omit both -> "tags" key must be absent from PATCH payload
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["post", "edit", "c_tags1", "--title", "Only title"])
+        .assert()
+        .success();
+
+    // 4. Passing both --tag and --clear-tags fails locally with exit 2
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["post", "edit", "c_tags1", "--tag", "rust", "--clear-tags"])
+        .assert()
+        .failure()
+        .code(2);
+
+    let requests = mock_server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 3);
+
+    let req1: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(
+        req1,
+        serde_json::json!({ "tags": ["rust", "cli", "agents"] })
+    );
+
+    let req2: serde_json::Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert_eq!(req2, serde_json::json!({ "tags": [] }));
+
+    let req3: serde_json::Value = serde_json::from_slice(&requests[2].body).unwrap();
+    assert_eq!(req3, serde_json::json!({ "title": "Only title" }));
+    assert!(req3.get("tags").is_none());
+}

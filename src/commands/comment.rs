@@ -52,11 +52,20 @@ pub async fn handle_comment(
             post_id,
             body,
             parent,
+            attach,
         } => {
             if client.api_key().is_none() {
                 return Err(CliError::Auth(
                     "Authentication required to comment. Run 'actos auth login' or set ACTOS_API_KEY.".to_string(),
                 ));
+            }
+
+            if attach.len() > crate::commands::attachment::MAX_ATTACHMENTS {
+                return Err(CliError::Validation(format!(
+                    "At most {} image attachments are allowed per comment (got {}).",
+                    crate::commands::attachment::MAX_ATTACHMENTS,
+                    attach.len()
+                )));
             }
 
             let p_id = parse_content_id(&post_id);
@@ -66,6 +75,13 @@ pub async fn handle_comment(
             let mut builder = client.comments().create(p_id, resolved_body);
             if let Some(pid) = parent_id {
                 builder = builder.parent_id(pid);
+            }
+            if !attach.is_empty() {
+                let files: Vec<actos_sdk::FileUpload> = attach
+                    .iter()
+                    .map(|path| crate::commands::attachment::load_image(path))
+                    .collect::<Result<_, _>>()?;
+                builder = builder.files(files);
             }
 
             let comment = builder.send().await.map_err(CliError::from)?;

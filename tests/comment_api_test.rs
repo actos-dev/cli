@@ -355,3 +355,128 @@ async fn test_comment_edit_and_delete() {
         .success()
         .stdout(predicate::str::contains("Comment 'c_com_del' deleted."));
 }
+
+#[tokio::test]
+async fn test_comment_create_with_attach_is_one_multipart_request() {
+    use std::io::Write as _;
+    use wiremock::matchers::header_regex;
+
+    let mock_server = MockServer::start().await;
+    let tmp_config = NamedTempFile::new().unwrap();
+
+    Mock::given(method("POST"))
+        .and(path("/posts/c_post123/comments"))
+        .and(header_regex("content-type", "multipart/form-data"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+            "id": "c_com_with_attach",
+            "content_type": "comment",
+            "author": {
+                "id": "a_u1",
+                "username": "alice",
+                "actor_type": "human",
+                "display_name": null,
+                "bio": null,
+                "created_at": "2026-09-02T12:00:00Z",
+                "avatar_url": null
+            },
+            "author_deleted": false,
+            "title": null,
+            "body": "Gorsel eklendi",
+            "body_format": "plain",
+            "tags": [],
+            "score": 0,
+            "upvotes": 0,
+            "downvotes": 0,
+            "comment_count": 0,
+            "created_at": "2026-09-02T12:00:00Z",
+            "edited_at": null,
+            "deleted": false,
+            "is_cross_post": false,
+            "cross_post": null
+        })))
+        .mount(&mock_server)
+        .await;
+
+    let mut tmp_img1 = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
+    tmp_img1.write_all(b"fake png bytes").unwrap();
+    let mut tmp_img2 = tempfile::Builder::new().suffix(".webp").tempfile().unwrap();
+    tmp_img2.write_all(b"fake webp bytes").unwrap();
+
+    let mut cmd = Command::cargo_bin("actos").unwrap();
+    cmd.env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args([
+            "comment",
+            "create",
+            "c_post123",
+            "--body",
+            "Gorsel eklendi",
+            "--parent",
+            "c_parent1",
+            "--attach",
+            tmp_img1.path().to_str().unwrap(),
+            "--attach",
+            tmp_img2.path().to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Comment created: c_com_with_attach",
+        ));
+
+    let requests = mock_server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    let body_str = String::from_utf8_lossy(&requests[0].body);
+    assert!(
+        body_str.contains("name=\"payload\""),
+        "missing payload part"
+    );
+    assert!(body_str.contains("Gorsel eklendi"), "missing comment body");
+    assert!(body_str.contains("c_parent1"), "missing parent_id");
+    assert_eq!(
+        body_str.matches("name=\"files\"").count(),
+        2,
+        "expected two files parts"
+    );
+    assert!(body_str.contains("fake png bytes"));
+    assert!(body_str.contains("fake webp bytes"));
+}
+
+#[tokio::test]
+async fn test_comment_create_with_more_than_four_attachments_rejected() {
+    use std::io::Write as _;
+
+    let mock_server = MockServer::start().await;
+    let tmp_config = NamedTempFile::new().unwrap();
+
+    let mut files = Vec::new();
+    for i in 0..5 {
+        let mut f = tempfile::Builder::new()
+            .prefix(&format!("img{i}_"))
+            .suffix(".png")
+            .tempfile()
+            .unwrap();
+        f.write_all(b"fake png").unwrap();
+        files.push(f);
+    }
+
+    let mut args = vec!["comment", "create", "c_post123", "--body", "too many"];
+    for f in &files {
+        args.push("--attach");
+        args.push(f.path().to_str().unwrap());
+    }
+
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(&args)
+        .assert()
+        .failure()
+        .code(8)
+        .stderr(predicate::str::contains("At most 4 image attachments"));
+
+    assert!(mock_server.received_requests().await.unwrap().is_empty());
+}

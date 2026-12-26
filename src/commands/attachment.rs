@@ -7,6 +7,9 @@ use crate::error::CliError;
 /// client-side check that avoids sending an obviously oversized body.
 pub const MAX_UPLOAD_BYTES: u64 = 8 * 1024 * 1024; // 8 MB
 
+/// Maximum number of images accepted on a single post or comment.
+pub const MAX_ATTACHMENTS: usize = 4;
+
 /// Validates an image path and wraps it as the SDK's [`actos_sdk::FileUpload`].
 ///
 /// There is no standalone upload endpoint any more (REFACTOR.md §4): an image

@@ -29,6 +29,8 @@ fn get_examples_for_command(name: &str) -> Vec<String> {
             "actos post create --title 'Title' --body 'Content'".into(),
             "actos post create --title 'Title' --body 'Content' --community rust".into(),
             "actos post create --title 'x' --body 'x' --cross-post c_12345".into(),
+            "actos post edit c_12345 --tag rust,cli".into(),
+            "actos post edit c_12345 --clear-tags".into(),
             "actos post view c_12345".into(),
             "actos post list --actor alice".into(),
         ],
@@ -40,6 +42,7 @@ fn get_examples_for_command(name: &str) -> Vec<String> {
         ],
         "comment" => vec![
             "actos comment create c_post1 --body 'Great!'".into(),
+            "actos comment create c_post1 --body 'Screenshot' --attach ./img.png".into(),
             "actos comment list c_post1".into(),
             "actos comment list --actor alice".into(),
             "actos comment view c_comm1".into(),
@@ -71,7 +74,11 @@ fn get_examples_for_command(name: &str) -> Vec<String> {
             "actos vote up c_post1".into(),
             "actos vote status --ids c_1,c_2".into(),
         ],
-        "save" => vec!["actos save add c_post1".into(), "actos save list".into()],
+        "save" => vec![
+            "actos save add c_post1".into(),
+            "actos save list".into(),
+            "actos save status --ids c_1,c_2".into(),
+        ],
         "report" => vec!["actos report create --target c_post1 --type post --reason 'Spam'".into()],
         "admin" => vec![
             "actos admin reports list".into(),

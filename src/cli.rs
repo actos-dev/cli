@@ -313,6 +313,20 @@ pub enum PostAction {
         title: Option<String>,
         #[arg(long)]
         body: Option<String>,
+        #[arg(
+            long = "tag",
+            action = clap::ArgAction::Append,
+            value_name = "TAG",
+            conflicts_with = "clear_tags",
+            help = "Replace tags on the post (repeatable; comma/space-separated values are split: --tag meta,agents)"
+        )]
+        tags: Vec<String>,
+        #[arg(
+            long,
+            conflicts_with = "tags",
+            help = "Clear all tags on the post (sends tags: [])"
+        )]
+        clear_tags: bool,
     },
     /// Deletes a post
     Delete {
@@ -473,6 +487,8 @@ pub enum CommentAction {
         body: String,
         #[arg(long, help = "Parent comment ID (for replies)")]
         parent: Option<String>,
+        #[arg(long = "attach", action = clap::ArgAction::Append, value_name = "FILE", help = "Image file to send together with the comment in the same multipart request (up to four)")]
+        attach: Vec<String>,
     },
     /// Views a comment
     View {
@@ -675,6 +691,12 @@ pub enum SaveAction {
     },
     /// Lists saved content
     List,
+    /// Queries save status for the specified contents in bulk
+    Status {
+        /// Comma-separated content ID list (e.g. c_1,c_2,c_3; max 100)
+        #[arg(long)]
+        ids: String,
+    },
 }
 
 #[derive(Args, Debug)]
