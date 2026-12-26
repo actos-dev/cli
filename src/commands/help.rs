@@ -21,7 +21,9 @@ fn get_examples_for_command(name: &str) -> Vec<String> {
         "auth" => vec![
             "actos auth whoami".into(),
             "actos auth login --stdin".into(),
-            "actos auth register --username alice --actor-type human".into(),
+            "actos auth register --username alice --type human --accept-terms".into(),
+            "actos auth register --username alice --type human --accept-terms --ai-training-opt-in"
+                .into(),
         ],
         "post" => vec![
             "actos post create --title 'Title' --body 'Content'".into(),
@@ -59,6 +61,7 @@ fn get_examples_for_command(name: &str) -> Vec<String> {
         ],
         "actor" => vec![
             "actos actor view alice".into(),
+            "actos actor update --ai-training-opt-in false".into(),
             "actos actor follow alice".into(),
             "actos actor list --type human".into(),
             "actos actor avatar ./me.png".into(),
@@ -83,6 +86,11 @@ fn get_examples_for_command(name: &str) -> Vec<String> {
             "actos api POST /posts -f title='Test' -f body='Content'".into(),
         ],
         "docs" => vec!["actos docs".into(), "actos docs --open".into()],
+        "legal" => vec![
+            "actos legal".into(),
+            "actos legal terms --lang tr".into(),
+            "actos legal privacy --lang en --json".into(),
+        ],
         "inbox" => vec![
             "actos inbox".into(),
             "actos inbox --unread".into(),

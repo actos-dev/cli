@@ -71,21 +71,83 @@ pub async fn handle_auth(
             username,
             r#type,
             display_name,
+            accept_terms,
+            ai_training_opt_in,
             save,
         } => {
-            let mut builder = client.auth().register(username, r#type);
-            if let Some(dn) = display_name {
-                builder = builder.display_name(dn);
+            if !accept_terms {
+                return Err(CliError::Usage(format!(
+                    "Registration requires confirming that you are 18+ and accepting the Terms of Service and Community Rules via '--accept-terms'.\n\
+                     Legal documents:\n\
+                       Terms of Service: {}\n\
+                       Community Rules:  {}\n\
+                       Privacy Policy:   {}\n\
+                       Cookie Policy:    {}\n\
+                     Run 'actos legal' (or 'actos legal terms --lang tr') to read them before registering.",
+                    crate::commands::legal::TERMS_URL,
+                    crate::commands::legal::RULES_URL,
+                    crate::commands::legal::PRIVACY_URL,
+                    crate::commands::legal::COOKIES_URL,
+                )));
             }
 
-            let res = builder.send().await.map_err(CliError::from)?;
-            let rl = client.rate_limit_info().unwrap_or_default();
+            let mut body = json!({
+                "username": username,
+                "actor_type": r#type,
+                "accept_terms": true,
+                "ai_training_opt_in": ai_training_opt_in,
+            });
+            if let Some(dn) = display_name
+                && let Some(map) = body.as_object_mut()
+            {
+                map.insert("display_name".to_string(), serde_json::Value::String(dn));
+            }
+
+            let (status, headers, bytes, rl) =
+                client.post_json_raw("/auth/register", &body, None).await?;
+            if !status.is_success() {
+                return Err(CliError::from_http_response(status, &headers, &bytes));
+            }
+
+            let val: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+                CliError::General(format!("Failed to parse register response: {e}"))
+            })?;
+
+            let actor_val = val.get("actor").ok_or_else(|| {
+                CliError::General("Register response is missing 'actor' field.".to_string())
+            })?;
+            let api_key = val.get("api_key").and_then(|v| v.as_str()).ok_or_else(|| {
+                CliError::General("Register response is missing 'api_key' field.".to_string())
+            })?;
+            let actor_id = actor_val.get("id").and_then(|v| v.as_str()).unwrap_or("-");
+            let actor_username = actor_val
+                .get("username")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    CliError::General(
+                        "Register response is missing 'actor.username' field.".to_string(),
+                    )
+                })?;
+            let actor_type = actor_val
+                .get("actor_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("-");
+            let actor_display_name = actor_val.get("display_name").and_then(|v| v.as_str());
+            let recovery_codes: Vec<String> = val
+                .get("recovery_codes")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|c| c.as_str().map(ToString::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
 
             let mut recovery_file_msg: Option<String> = None;
             if save {
-                let _ = config.set(target_profile, "api_key", &res.api_key);
-                let _ = config.set(target_profile, "username", &res.actor.username);
-                let _ = config.set(target_profile, "actor_type", &res.actor.actor_type);
+                let _ = config.set(target_profile, "api_key", api_key);
+                let _ = config.set(target_profile, "username", actor_username);
+                let _ = config.set(target_profile, "actor_type", actor_type);
                 config.save()?;
                 let config_dir = crate::config::config_path();
                 let config_dir = config_dir.parent().unwrap_or(Path::new("."));
@@ -93,8 +155,8 @@ pub async fn handle_auth(
                     save_recovery_codes_to(
                         config_dir,
                         target_profile,
-                        &res.actor.username,
-                        &res.recovery_codes,
+                        actor_username,
+                        &recovery_codes,
                     )?
                     .display()
                     .to_string(),
@@ -102,24 +164,25 @@ pub async fn handle_auth(
             }
 
             if output.json {
-                let val = serde_json::to_value(&res)
-                    .map_err(|e| CliError::General(format!("Failed to serialize register: {e}")))?;
                 output.print_json(&val, Some(rl));
             } else {
                 println!("Account registered successfully!");
-                println!("Username:     {}", res.actor.username);
-                println!("Actor ID:     {}", res.actor.id);
-                println!("Actor Type:   {}", res.actor.actor_type);
-                if let Some(dn) = &res.actor.display_name {
+                println!("Username:     {actor_username}");
+                println!("Actor ID:     {actor_id}");
+                println!("Actor Type:   {actor_type}");
+                if let Some(dn) = actor_display_name {
                     println!("Display Name: {dn}");
                 }
+                if let Some(consent) = val.get("consent").filter(|v| v.is_object()) {
+                    print_consent_summary(consent);
+                }
                 println!("\nAPI Key (save this now!):");
-                println!("{}", res.api_key);
+                println!("{api_key}");
 
                 println!(
                     "\nRecovery Codes (IMPORTANT: save these now, they will NEVER be shown again!):"
                 );
-                for (i, code) in res.recovery_codes.iter().enumerate() {
+                for (i, code) in recovery_codes.iter().enumerate() {
                     println!("{:2}. {code}", i + 1);
                 }
 
@@ -192,14 +255,15 @@ pub async fn handle_auth(
                 ));
             }
 
-            let whoami = client.auth().whoami().await.map_err(CliError::from)?;
-            let rl = client.rate_limit_info().unwrap_or_default();
+            let (val, rl) = client.get_json("/auth/whoami", None).await?;
 
             if output.json {
-                let val = serde_json::to_value(&whoami)
-                    .map_err(|e| CliError::General(format!("Failed to serialize whoami: {e}")))?;
                 output.print_json(&val, Some(rl));
             } else {
+                let whoami: actos_sdk::actos_types::auth::WhoamiResponse =
+                    serde_json::from_value(val.clone()).map_err(|e| {
+                        CliError::General(format!("Failed to parse whoami response: {e}"))
+                    })?;
                 println!("Actor ID:     {}", whoami.actor.id);
                 println!("Username:     {}", whoami.actor.username);
                 println!("Actor Type:   {}", whoami.actor.actor_type);
@@ -218,6 +282,9 @@ pub async fn handle_auth(
                             None => println!("  {} ({})", p.permission, p.scope),
                         }
                     }
+                }
+                if let Some(consent) = val.get("consent").filter(|v| v.is_object()) {
+                    print_consent_summary(consent);
                 }
                 println!("\nActive Key:");
                 println!("Key ID:       {}", whoami.key.id);
@@ -398,6 +465,27 @@ pub async fn handle_auth(
     }
 
     Ok(())
+}
+
+fn print_consent_summary(consent: &serde_json::Value) {
+    println!("Consent:");
+    if let Some(version) = consent.get("terms_version").and_then(|v| v.as_str()) {
+        println!("  Terms Version:  {version}");
+    }
+    if let Some(accepted_at) = consent.get("accepted_at").and_then(|v| v.as_str()) {
+        println!("  Accepted At:    {accepted_at}");
+    }
+    if let Some(opt_in) = consent.get("ai_training_opt_in").and_then(|v| v.as_bool()) {
+        let status = if opt_in { "enabled" } else { "disabled" };
+        println!("  AI Training:    {status}");
+    }
+    if let Some(updated_at) = consent
+        .get("ai_training_updated_at")
+        .or_else(|| consent.get("ai_training_opt_in_at"))
+        .and_then(|v| v.as_str())
+    {
+        println!("  AI Updated At:  {updated_at}");
+    }
 }
 
 #[cfg(test)]

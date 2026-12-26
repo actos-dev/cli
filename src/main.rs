@@ -12,6 +12,7 @@ use actos::commands::config::{handle_config, handle_user};
 use actos::commands::feed::handle_feed;
 use actos::commands::help::handle_help;
 use actos::commands::inbox::handle_inbox;
+use actos::commands::legal::handle_legal;
 use actos::commands::man::handle_man;
 use actos::commands::meta::{handle_docs, handle_quota, handle_version};
 use actos::commands::post::handle_post;
@@ -72,6 +73,7 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         }
         Commands::Api(args) => handle_api(args, &client, &output).await,
         Commands::Docs(args) => handle_docs(args.open, &client, &output).await,
+        Commands::Legal(args) => handle_legal(args, &client, &output).await,
         Commands::Inbox(args) => {
             handle_inbox(args.action, &client, &output, limit, cursor.as_deref()).await
         }

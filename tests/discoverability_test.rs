@@ -50,6 +50,7 @@ fn test_help_json_schema_completeness() {
         "admin",
         "api",
         "docs",
+        "legal",
         "inbox",
         "watch",
         "quota",
