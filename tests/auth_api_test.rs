@@ -571,3 +571,48 @@ async fn test_auth_whoami_surfaces_consent() {
     assert_eq!(val["consent"]["terms_version"], "2026-09-19");
     assert_eq!(val["consent"]["ai_training_opt_in"], true);
 }
+
+#[tokio::test]
+async fn test_auth_invalid_recovery_code_returns_exit_3() {
+    let mock_server = MockServer::start().await;
+    let tmp = NamedTempFile::new().unwrap();
+
+    Mock::given(method("POST"))
+        .and(path("/auth/recover"))
+        .respond_with(
+            ResponseTemplate::new(401)
+                .insert_header("content-type", "application/problem+json")
+                .set_body_json(serde_json::json!({
+                    "type": "https://actos.com.tr/errors/invalid-recovery-code",
+                    "title": "Invalid recovery code",
+                    "status": 401,
+                    "detail": "Recovery code is invalid or already used.",
+                    "code": "INVALID_RECOVERY_CODE",
+                    "request_id": "req_rec_1"
+                })),
+        )
+        .mount(&mock_server)
+        .await;
+
+    let assert = Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .args([
+            "--json",
+            "auth",
+            "recover",
+            "--username",
+            "alice",
+            "--code",
+            "0000-0000-0000",
+        ])
+        .assert()
+        .code(3);
+
+    let err_json: serde_json::Value =
+        serde_json::from_slice(assert.get_output().stderr.trim_ascii()).unwrap();
+    assert_eq!(err_json["error"]["code"], "INVALID_RECOVERY_CODE");
+    assert_eq!(err_json["error"]["status"], 401);
+    assert_eq!(err_json["error"]["request_id"], "req_rec_1");
+}

@@ -377,6 +377,40 @@ pub enum CommunityAction {
         description: Option<String>,
         #[arg(long, value_parser = ["public", "private"], help = "Visibility (public to private only)")]
         visibility: Option<String>,
+        #[arg(
+            long = "rule",
+            action = clap::ArgAction::Append,
+            value_name = "TITLE[::DESCRIPTION]",
+            conflicts_with = "clear_rules",
+            help = "Replace ALL community rules (PATCH replaces the entire list; max 10 rules, title 1-100 chars, optional description up to 500 chars)"
+        )]
+        rules: Vec<String>,
+        #[arg(
+            long,
+            conflicts_with = "rules",
+            help = "Clear all community rules (PATCH replaces the entire list by sending rules: [])"
+        )]
+        clear_rules: bool,
+    },
+    /// Uploads or removes a community's icon
+    Icon {
+        /// Community name
+        name: String,
+        /// Image file to upload (jpeg, png, gif or webp)
+        file: Option<String>,
+        /// Removes the current icon instead of uploading one
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Uploads or removes a community's banner
+    Banner {
+        /// Community name
+        name: String,
+        /// Image file to upload (jpeg, png, gif or webp)
+        file: Option<String>,
+        /// Removes the current banner instead of uploading one
+        #[arg(long)]
+        remove: bool,
     },
     /// Joins a public community (idempotent)
     Join {

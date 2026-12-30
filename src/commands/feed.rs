@@ -66,6 +66,7 @@ pub async fn handle_feed(
                         let author = p["author"]["username"].as_str().unwrap_or("-");
                         let score = p["score"].to_string();
                         let comments = p["comment_count"].to_string();
+                        let opens = p["open_count"].as_i64().unwrap_or(0);
                         let created_at = p["created_at"].as_str().unwrap_or("-");
                         let community = p["community"]["name"]
                             .as_str()
@@ -82,7 +83,7 @@ pub async fn handle_feed(
                         let body = p["body"].as_str().unwrap_or("");
                         println!("{title}");
                         println!(
-                            "@{author}{community} · {created_at} · score {score} · {comments} comments · {id}"
+                            "@{author}{community} · {created_at} · score {score} · {comments} comments · {opens} opens · {id}"
                         );
                         if !tags.is_empty() {
                             println!("Tags: {tags}");

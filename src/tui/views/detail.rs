@@ -90,14 +90,58 @@ pub fn render_detail(frame: &mut Frame, app: &mut App, area: Rect) {
         Line::from(vec![
             Span::raw("Score: "),
             Span::styled(format!("{}", post.score), Style::default().fg(Color::Green)),
-            Span::raw(format!(" | Created: {}", post.created_at)),
+            Span::raw(format!(
+                " | Comments: {} | Opens: {} | Impressions: {} | Created: {}",
+                post.comment_count, post.open_count, post.impression_count, post.created_at
+            )),
         ]),
     ];
+    let is_saved = app.saved_ids.contains(&post.id);
+    if is_saved {
+        post_text.push(Line::from(Span::styled(
+            "[Saved]",
+            Style::default().fg(Color::Cyan),
+        )));
+    }
     if let Some(c) = &post.community {
-        post_text.push(Line::from(vec![
+        let mut community_spans = vec![
             Span::raw("Community: "),
             Span::styled(format!("c/{}", c.name), Style::default().fg(Color::Magenta)),
-        ]));
+        ];
+        if let Some(detail) = app
+            .selected_community
+            .as_ref()
+            .filter(|d| d.community.name == c.name)
+            && let Some(online) = detail.online_count
+        {
+            community_spans.push(Span::styled(
+                format!(" ({online} online)"),
+                Style::default().fg(Color::DarkGray),
+            ));
+        }
+        post_text.push(Line::from(community_spans));
+        if let Some(detail) = app
+            .selected_community
+            .as_ref()
+            .filter(|d| d.community.name == c.name)
+            && !detail.community.rules.is_empty()
+        {
+            post_text.push(Line::from(Span::styled(
+                "Community Rules:",
+                Style::default().fg(Color::Magenta),
+            )));
+            for (idx, rule) in detail.community.rules.iter().enumerate() {
+                post_text.push(Line::from(format!("  {}. {}", idx + 1, rule.title)));
+                if let Some(desc) = &rule.description
+                    && !desc.is_empty()
+                {
+                    post_text.push(Line::from(Span::styled(
+                        format!("     {desc}"),
+                        Style::default().fg(Color::DarkGray),
+                    )));
+                }
+            }
+        }
     }
     if post.is_cross_post {
         let text = match &post.cross_post {
@@ -120,10 +164,13 @@ pub fn render_detail(frame: &mut Frame, app: &mut App, area: Rect) {
     )));
 
     let post_len = post_text.len();
+    let save_hint = if is_saved { "S/X unsave" } else { "S save" };
     let post_widget = Paragraph::new(post_text)
         .block(
             Block::default()
-                .title(" Post Details (+/- vote, S/X save, r reply, E edit, D delete) ")
+                .title(format!(
+                    " Post Details (+/- vote, {save_hint}, r reply, E edit, D delete) "
+                ))
                 .borders(Borders::ALL),
         )
         .wrap(Wrap { trim: true })

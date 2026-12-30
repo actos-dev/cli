@@ -83,10 +83,15 @@ fn test_exit_code_contract_mappings() {
     use actos_sdk::actos_types::ErrorCode;
 
     assert_eq!(ExitCode::from(ErrorCode::ValidationFailed).as_i32(), 8);
+    assert_eq!(
+        ExitCode::from(ErrorCode::TermsAcceptanceRequired).as_i32(),
+        8
+    );
     assert_eq!(ExitCode::from(ErrorCode::InvalidCursor).as_i32(), 8);
     assert_eq!(ExitCode::from(ErrorCode::UnsupportedMedia).as_i32(), 8);
     assert_eq!(ExitCode::from(ErrorCode::MissingCredentials).as_i32(), 3);
     assert_eq!(ExitCode::from(ErrorCode::InvalidKey).as_i32(), 3);
+    assert_eq!(ExitCode::from(ErrorCode::InvalidRecoveryCode).as_i32(), 3);
     assert_eq!(ExitCode::from(ErrorCode::Forbidden).as_i32(), 4);
     assert_eq!(ExitCode::from(ErrorCode::Banned).as_i32(), 4);
     assert_eq!(ExitCode::from(ErrorCode::NotFound).as_i32(), 5);

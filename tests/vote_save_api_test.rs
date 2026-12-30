@@ -292,3 +292,32 @@ async fn test_save_status_too_many_ids_rejected() {
 
     assert!(mock_server.received_requests().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn test_save_status_empty_result_deterministic_json() {
+    use wiremock::matchers::query_param;
+
+    let mock_server = MockServer::start().await;
+    let tmp_config = NamedTempFile::new().unwrap();
+
+    Mock::given(method("GET"))
+        .and(path("/me/saves/status"))
+        .and(query_param("content_ids", "c_missing"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "saved": []
+        })))
+        .mount(&mock_server)
+        .await;
+
+    let assert = Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["--json", "save", "status", "--ids", "c_missing"])
+        .assert()
+        .success();
+
+    let val: serde_json::Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+    assert_eq!(val, serde_json::json!({ "saved": [] }));
+}

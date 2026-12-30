@@ -186,9 +186,22 @@ pub async fn handle_post(
                     println!("Tags:    {}", post.tags.join(", "));
                 }
                 println!(
-                    "Score:   {} (+{} / -{}) | Comments: {}",
-                    post.score, post.upvotes, post.downvotes, post.comment_count
+                    "Score:   {} (+{} / -{}) | Comments: {} | Opens: {} | Impressions: {}",
+                    post.score,
+                    post.upvotes,
+                    post.downvotes,
+                    post.comment_count,
+                    post.open_count,
+                    post.impression_count
                 );
+                if let Some(attachments) = &post.attachments
+                    && !attachments.is_empty()
+                {
+                    println!("Attachments ({}):", attachments.len());
+                    for att in attachments {
+                        println!("  - {} ({})", att.url, att.id);
+                    }
+                }
                 if post.is_cross_post {
                     match &post.cross_post {
                         Some(cp) => {
@@ -265,30 +278,27 @@ pub async fn handle_post(
                 None
             };
 
-            let mut patch_map = serde_json::Map::new();
+            let mut builder = client.posts().update(&content_id);
             if let Some(t) = title {
-                patch_map.insert("title".to_string(), serde_json::Value::String(t));
+                builder = builder.title(t);
             }
             if let Some(rb) = resolved_body {
-                patch_map.insert("body".to_string(), serde_json::Value::String(rb));
+                builder = builder.body(rb);
             }
             if let Some(t_list) = tags_patch {
-                patch_map.insert("tags".to_string(), json!(t_list));
+                if t_list.is_empty() {
+                    builder = builder.clear_tags();
+                } else {
+                    builder = builder.tags(t_list);
+                }
             }
 
-            let bytes_body =
-                serde_json::to_vec(&serde_json::Value::Object(patch_map)).map_err(|e| {
-                    CliError::Validation(format!("Failed to serialize post patch: {e}"))
-                })?;
-            let path = format!("/posts/{content_id}");
-            let (_status, _headers, bytes, rl) = client
-                .execute_request(reqwest::Method::PATCH, &path, None, Some(bytes_body), None)
-                .await?;
-
-            let val: serde_json::Value = serde_json::from_slice(&bytes)
-                .map_err(|e| CliError::General(format!("Failed to parse post response: {e}")))?;
+            let post = builder.send().await.map_err(CliError::from)?;
+            let rl = client.rate_limit_info().unwrap_or_default();
 
             if output.json {
+                let val = serde_json::to_value(&post)
+                    .map_err(|e| CliError::General(format!("Failed to serialize post: {e}")))?;
                 output.print_json(&val, Some(rl));
             } else {
                 println!("Post '{content_id}' updated successfully.");
@@ -351,6 +361,7 @@ pub async fn handle_post(
                     "Community",
                     "Score",
                     "Comments",
+                    "Opens",
                     "Created At",
                 ]);
 
@@ -362,10 +373,11 @@ pub async fn handle_post(
                         let community = p["community"]["name"].as_str().unwrap_or("-");
                         let score = p["score"].to_string();
                         let comments = p["comment_count"].to_string();
+                        let opens = p["open_count"].as_i64().unwrap_or(0).to_string();
                         let created_at = p["created_at"].as_str().unwrap_or("-");
 
                         table.add_row(vec![
-                            id, &title, author, community, &score, &comments, created_at,
+                            id, &title, author, community, &score, &comments, &opens, created_at,
                         ]);
                     }
                 }

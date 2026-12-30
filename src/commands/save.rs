@@ -126,19 +126,22 @@ pub async fn handle_save(
                 ));
             }
 
-            let joined_ids = parsed_ids.join(",");
-            let query = [("content_ids", joined_ids.as_str())];
-            let (val, rate_limit) = client.get_json("/me/saves/status", Some(&query)).await?;
+            let id_refs: Vec<&str> = parsed_ids.iter().map(String::as_str).collect();
+            let res = client
+                .saves()
+                .status(&id_refs)
+                .await
+                .map_err(CliError::from)?;
+            let rate_limit = client.rate_limit_info().unwrap_or_default();
 
             if output.json {
+                let val = serde_json::to_value(&res).map_err(|e| {
+                    CliError::General(format!("Failed to serialize save status: {e}"))
+                })?;
                 output.print_json(&val, Some(rate_limit));
             } else {
-                let saved_arr = val
-                    .get("saved")
-                    .and_then(|v| v.as_array())
-                    .ok_or_else(|| CliError::General("Invalid save status response".to_string()))?;
                 let saved_set: std::collections::HashSet<&str> =
-                    saved_arr.iter().filter_map(|v| v.as_str()).collect();
+                    res.saved.iter().map(String::as_str).collect();
 
                 let mut table = Table::new();
                 table.load_preset(UTF8_FULL);

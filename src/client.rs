@@ -46,7 +46,8 @@ impl ApiClient {
     ) -> Result<Self, CliError> {
         let builder = actos_sdk::Actos::builder()
             .base_url(base_url)
-            .timeout(Duration::from_secs(timeout_secs));
+            .timeout(Duration::from_secs(timeout_secs))
+            .user_agent_suffix(format!("actos-cli/{}", env!("CARGO_PKG_VERSION")));
         let builder = if let Some(key) = api_key {
             builder.api_key(key)
         } else {

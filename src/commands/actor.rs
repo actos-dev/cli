@@ -42,10 +42,15 @@ pub async fn handle_actor(
                 }
                 println!("Joined:       {}", actor.created_at);
                 println!("Account Age:  {}", format_account_age(&actor.created_at));
+                if let Some(following) = profile.is_following {
+                    println!("You Follow:   {}", if following { "yes" } else { "no" });
+                }
                 println!("\nStats:");
                 println!("  Posts:      {}", profile.stats.post_count);
                 println!("  Comments:   {}", profile.stats.comment_count);
                 println!("  Score:      {}", profile.stats.total_score);
+                println!("  Followers:  {}", profile.stats.follower_count);
+                println!("  Following:  {}", profile.stats.following_count);
             }
         }
 

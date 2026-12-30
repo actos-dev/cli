@@ -12,6 +12,8 @@ fn blank_app() -> App {
         back_stack: Vec::new(),
         feed: PagedList::default(),
         selected_post: None,
+        selected_community: None,
+        saved_ids: std::collections::HashSet::new(),
         post_comments: Vec::new(),
         comment_order: Vec::new(),
         comment_selected: 0,
@@ -62,7 +64,8 @@ fn post_json(id: &str, title: &str) -> serde_json::Value {
         "author_deleted": false, "title": title, "body": "body text",
         "body_format": "markdown", "body_html": null,
         "tags": ["rust"], "score": 4, "upvotes": 4, "downvotes": 0,
-        "comment_count": 2, "created_at": "2026-01-01T00:00:00Z",
+        "comment_count": 2, "impression_count": 25, "open_count": 7,
+        "created_at": "2026-01-01T00:00:00Z",
         "edited_at": null, "attachments": null, "deleted": false, "is_cross_post": false, "cross_post": null
     })
 }
@@ -87,6 +90,7 @@ fn test_render_feed_with_post() {
     let text = screen_text(&mut app);
     assert!(text.contains("Hello TUI"), "feed shows title");
     assert!(text.contains("@alice"), "feed shows author");
+    assert!(text.contains("Opens: 7"), "feed shows opens");
 }
 
 #[test]
@@ -94,9 +98,13 @@ fn test_render_detail_with_post() {
     let mut app = blank_app();
     app.current_tab = CurrentTab::Detail;
     app.selected_post = Some(serde_json::from_value(post_json("c_1", "Hello TUI")).unwrap());
+    app.saved_ids.insert("c_1".to_string());
     let text = screen_text(&mut app);
     assert!(text.contains("Hello TUI"));
     assert!(text.contains("Comments"));
+    assert!(text.contains("Opens: 7"));
+    assert!(text.contains("Impressions: 25"));
+    assert!(text.contains("[Saved]"));
     assert!(text.contains("body text"));
 }
 
@@ -148,7 +156,14 @@ fn test_render_profile_search_help() {
     app.profile_info = Some(
         serde_json::from_value(serde_json::json!({
             "actor": actor_json(),
-            "stats": {"post_count": 5, "comment_count": 9, "total_score": 42}
+            "stats": {
+                "post_count": 5,
+                "comment_count": 9,
+                "total_score": 42,
+                "follower_count": 13,
+                "following_count": 6
+            },
+            "is_following": true
         }))
         .unwrap(),
     );
@@ -156,6 +171,9 @@ fn test_render_profile_search_help() {
     let profile_text = screen_text(&mut app);
     assert!(profile_text.contains("@alice"));
     assert!(profile_text.contains("42"));
+    assert!(profile_text.contains("13 followers"));
+    assert!(profile_text.contains("6 following"));
+    assert!(profile_text.contains("[following]"));
 
     app.current_tab = CurrentTab::Search;
     app.search_query = "rust".to_string();
@@ -223,4 +241,33 @@ fn test_render_community_and_cross_post() {
     app.current_tab = CurrentTab::Detail;
     app.selected_post = Some(cross);
     assert!(screen_text(&mut app).contains("source unavailable"));
+
+    // Community detail rules and online count render in Detail view.
+    let mut ruled_post = post_json("c_3", "Ruled Post");
+    ruled_post["community"] = serde_json::json!({"id": "m_rust", "name": "rust"});
+    app.selected_post = Some(serde_json::from_value(ruled_post).unwrap());
+    app.selected_community = Some(
+        serde_json::from_value(serde_json::json!({
+            "id": "m_rust",
+            "name": "rust",
+            "description": "Rust talk",
+            "visibility": "public",
+            "owner": actor_json(),
+            "member_count": 10,
+            "post_count": 5,
+            "is_member": true,
+            "icon_url": null,
+            "banner_url": null,
+            "rules": [{"title": "No flamewars", "description": "Stay constructive."}],
+            "online_count": 4,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap(),
+    );
+    let detail_text = screen_text(&mut app);
+    assert!(detail_text.contains("4 online"));
+    assert!(detail_text.contains("Community Rules:"));
+    assert!(detail_text.contains("No flamewars"));
+    assert!(detail_text.contains("Stay constructive."));
 }

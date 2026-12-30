@@ -480,3 +480,85 @@ async fn test_comment_create_with_more_than_four_attachments_rejected() {
 
     assert!(mock_server.received_requests().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn test_comment_view_preserves_attachments() {
+    let mock_server = MockServer::start().await;
+    let tmp_config = NamedTempFile::new().unwrap();
+
+    Mock::given(method("GET"))
+        .and(path("/comments/c_att1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "comment": {
+                "id": "c_att1",
+                "content_type": "comment",
+                "author": {
+                    "id": "a_u1",
+                    "username": "bob",
+                    "actor_type": "human",
+                    "display_name": null,
+                    "bio": null,
+                    "created_at": "2026-09-02T12:00:00Z",
+                    "avatar_url": null
+                },
+                "author_deleted": false,
+                "title": null,
+                "body": "See attached image",
+                "body_format": "plain",
+                "tags": [],
+                "score": 2,
+                "upvotes": 2,
+                "downvotes": 0,
+                "comment_count": 0,
+                "impression_count": 0,
+                "open_count": 0,
+                "created_at": "2026-09-02T12:00:00Z",
+                "edited_at": null,
+                "attachments": [
+                    {
+                        "id": "f_com1",
+                        "url": "https://cdn.actos.test/f_com1.png",
+                        "thumbnail_url": "https://cdn.actos.test/f_com1_thumb.webp",
+                        "mime_type": "image/webp",
+                        "byte_size": 512,
+                        "width": 100,
+                        "height": 100,
+                        "checksum_sha256": "abc123",
+                        "created_at": "2026-09-02T12:00:00Z"
+                    }
+                ],
+                "deleted": false,
+                "is_cross_post": false,
+                "cross_post": null
+            },
+            "ancestors": []
+        })))
+        .mount(&mock_server)
+        .await;
+
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .args(["comment", "view", "c_att1"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Attachments (1):"))
+        .stdout(predicate::str::contains(
+            "https://cdn.actos.test/f_com1.png",
+        ));
+
+    let assert = Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .args(["--json", "comment", "view", "c_att1"])
+        .assert()
+        .success();
+
+    let val: serde_json::Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+    assert_eq!(
+        val["comment"]["attachments"][0]["url"],
+        "https://cdn.actos.test/f_com1.png"
+    );
+}

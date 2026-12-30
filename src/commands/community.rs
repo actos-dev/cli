@@ -2,7 +2,9 @@ use comfy_table::{Table, presets::UTF8_FULL};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use actos_sdk::actos_types::community::{ApplicationSummary, InvitationSummary};
+use actos_sdk::actos_types::community::{
+    ApplicationSummary, CommunityDetail, CommunityRule, InvitationSummary,
+};
 use actos_sdk::{CommunitySummary, Post};
 
 use crate::cli::CommunityAction;
@@ -80,6 +82,53 @@ fn print_single_json<T: Serialize>(
     Ok(())
 }
 
+const MAX_COMMUNITY_RULES: usize = 10;
+const MAX_RULE_TITLE_CHARS: usize = 100;
+const MAX_RULE_DESC_CHARS: usize = 500;
+
+/// Parses repeatable `--rule` arguments (`TITLE` or `TITLE::DESCRIPTION`) and
+/// validates backend limits (10 rules max, title 1-100 chars, description <= 500).
+pub fn parse_community_rules(values: &[String]) -> Result<Vec<CommunityRule>, CliError> {
+    if values.len() > MAX_COMMUNITY_RULES {
+        return Err(CliError::Validation(format!(
+            "At most {MAX_COMMUNITY_RULES} community rules are allowed (got {}).",
+            values.len()
+        )));
+    }
+    let mut rules = Vec::with_capacity(values.len());
+    for (idx, raw) in values.iter().enumerate() {
+        let (raw_title, raw_desc) = match raw.split_once("::") {
+            Some((t, d)) => (t.trim(), Some(d.trim())),
+            None => (raw.trim(), None),
+        };
+        let title_len = raw_title.chars().count();
+        if title_len == 0 || title_len > MAX_RULE_TITLE_CHARS {
+            return Err(CliError::Validation(format!(
+                "Rule {} title must be 1-{MAX_RULE_TITLE_CHARS} characters (got {title_len}).",
+                idx + 1
+            )));
+        }
+        let description = match raw_desc {
+            Some(d) if !d.is_empty() => {
+                let desc_len = d.chars().count();
+                if desc_len > MAX_RULE_DESC_CHARS {
+                    return Err(CliError::Validation(format!(
+                        "Rule {} description must be at most {MAX_RULE_DESC_CHARS} characters (got {desc_len}).",
+                        idx + 1
+                    )));
+                }
+                Some(d.to_string())
+            }
+            _ => None,
+        };
+        rules.push(CommunityRule {
+            title: raw_title.to_string(),
+            description,
+        });
+    }
+    Ok(rules)
+}
+
 fn print_community(community: &CommunitySummary) {
     println!("Name:         {}", community.name);
     println!("ID:           {}", community.id);
@@ -91,8 +140,61 @@ fn print_community(community: &CommunitySummary) {
         "Member:       {}",
         if community.is_member { "yes" } else { "no" }
     );
+    if let Some(icon_url) = &community.icon_url {
+        println!("Icon:         {icon_url}");
+    }
+    if let Some(banner_url) = &community.banner_url {
+        println!("Banner:       {banner_url}");
+    }
     println!("Created:      {}", community.created_at);
     println!("Description:\n{}", community.description);
+    if !community.rules.is_empty() {
+        println!("Rules:");
+        for (idx, rule) in community.rules.iter().enumerate() {
+            println!("  {}. {}", idx + 1, rule.title);
+            if let Some(desc) = &rule.description
+                && !desc.is_empty()
+            {
+                println!("     {desc}");
+            }
+        }
+    }
+}
+
+fn print_community_detail(detail: &CommunityDetail) {
+    let community = &detail.community;
+    println!("Name:         {}", community.name);
+    println!("ID:           {}", community.id);
+    println!("Visibility:   {}", community.visibility);
+    println!("Owner:        @{}", community.owner.username);
+    println!("Members:      {}", community.member_count);
+    if let Some(online) = detail.online_count {
+        println!("Online:       {online}");
+    }
+    println!("Posts:        {}", community.post_count);
+    println!(
+        "Member:       {}",
+        if community.is_member { "yes" } else { "no" }
+    );
+    if let Some(icon_url) = &community.icon_url {
+        println!("Icon:         {icon_url}");
+    }
+    if let Some(banner_url) = &community.banner_url {
+        println!("Banner:       {banner_url}");
+    }
+    println!("Created:      {}", community.created_at);
+    println!("Description:\n{}", community.description);
+    if !community.rules.is_empty() {
+        println!("Rules:");
+        for (idx, rule) in community.rules.iter().enumerate() {
+            println!("  {}. {}", idx + 1, rule.title);
+            if let Some(desc) = &rule.description
+                && !desc.is_empty()
+            {
+                println!("     {desc}");
+            }
+        }
+    }
 }
 
 fn post_table(posts: &[Post]) -> Table {
@@ -153,6 +255,7 @@ pub async fn handle_community(
                     "Owner",
                     "Members",
                     "Posts",
+                    "Member",
                     "Created At",
                 ]);
                 for c in &items {
@@ -162,6 +265,7 @@ pub async fn handle_community(
                         c.owner.username.as_str(),
                         &c.member_count.to_string(),
                         &c.post_count.to_string(),
+                        if c.is_member { "yes" } else { "no" },
                         &c.created_at,
                     ]);
                 }
@@ -191,7 +295,7 @@ pub async fn handle_community(
         }
 
         CommunityAction::Info { name } => {
-            let community = client
+            let detail = client
                 .communities()
                 .get(&name)
                 .await
@@ -199,9 +303,9 @@ pub async fn handle_community(
             let rl = client.rate_limit_info().unwrap_or_default();
 
             if output.json {
-                print_single_json(output, &community, rl)?;
+                print_single_json(output, &detail, rl)?;
             } else {
-                print_community(&community);
+                print_community_detail(&detail);
             }
         }
 
@@ -209,11 +313,20 @@ pub async fn handle_community(
             name,
             description,
             visibility,
+            rules,
+            clear_rules,
         } => {
             require_auth(client)?;
-            if description.is_none() && visibility.is_none() {
+            let rules_patch = if clear_rules {
+                Some(Vec::new())
+            } else if !rules.is_empty() {
+                Some(parse_community_rules(&rules)?)
+            } else {
+                None
+            };
+            if description.is_none() && visibility.is_none() && rules_patch.is_none() {
                 return Err(CliError::Usage(
-                    "At least one of '--description' or '--visibility' must be provided."
+                    "At least one of '--description', '--visibility', '--rule', or '--clear-rules' must be provided."
                         .to_string(),
                 ));
             }
@@ -224,6 +337,13 @@ pub async fn handle_community(
             if let Some(v) = visibility {
                 builder = builder.visibility(v);
             }
+            if let Some(r) = rules_patch {
+                if r.is_empty() {
+                    builder = builder.clear_rules();
+                } else {
+                    builder = builder.rules(r);
+                }
+            }
             let community = builder.send().await.map_err(CliError::from)?;
             let rl = client.rate_limit_info().unwrap_or_default();
 
@@ -231,6 +351,104 @@ pub async fn handle_community(
                 print_single_json(output, &community, rl)?;
             } else {
                 println!("Community '{name}' updated.");
+            }
+        }
+
+        CommunityAction::Icon { name, file, remove } => {
+            require_auth(client)?;
+            match (file, remove) {
+                (Some(_), true) => {
+                    return Err(CliError::Usage(
+                        "Use either an image file or '--remove', not both.".to_string(),
+                    ));
+                }
+                (None, false) => {
+                    return Err(CliError::Usage(
+                        "Provide an image file to upload, or pass '--remove' to clear the icon."
+                            .to_string(),
+                    ));
+                }
+                (None, true) => {
+                    client
+                        .communities()
+                        .delete_icon(&name)
+                        .await
+                        .map_err(CliError::from)?;
+                    let rl = client.rate_limit_info().unwrap_or_default();
+
+                    if output.json {
+                        output.print_json(
+                            &json!({ "status": "removed", "community": name }),
+                            Some(rl),
+                        );
+                    } else {
+                        println!("Icon removed for community '{name}'.");
+                    }
+                }
+                (Some(path), false) => {
+                    let upload = crate::commands::attachment::load_image(&path)?;
+                    let res = client
+                        .communities()
+                        .upload_icon(&name, upload)
+                        .await
+                        .map_err(CliError::from)?;
+                    let rl = client.rate_limit_info().unwrap_or_default();
+
+                    if output.json {
+                        print_single_json(output, &res, rl)?;
+                    } else {
+                        println!("Icon updated: {}", res.icon_url);
+                    }
+                }
+            }
+        }
+
+        CommunityAction::Banner { name, file, remove } => {
+            require_auth(client)?;
+            match (file, remove) {
+                (Some(_), true) => {
+                    return Err(CliError::Usage(
+                        "Use either an image file or '--remove', not both.".to_string(),
+                    ));
+                }
+                (None, false) => {
+                    return Err(CliError::Usage(
+                        "Provide an image file to upload, or pass '--remove' to clear the banner."
+                            .to_string(),
+                    ));
+                }
+                (None, true) => {
+                    client
+                        .communities()
+                        .delete_banner(&name)
+                        .await
+                        .map_err(CliError::from)?;
+                    let rl = client.rate_limit_info().unwrap_or_default();
+
+                    if output.json {
+                        output.print_json(
+                            &json!({ "status": "removed", "community": name }),
+                            Some(rl),
+                        );
+                    } else {
+                        println!("Banner removed for community '{name}'.");
+                    }
+                }
+                (Some(path), false) => {
+                    let upload = crate::commands::attachment::load_image(&path)?;
+                    let res = client
+                        .communities()
+                        .upload_banner(&name, upload)
+                        .await
+                        .map_err(CliError::from)?;
+                    let rl = client.rate_limit_info().unwrap_or_default();
+
+                    if output.json {
+                        print_single_json(output, &res, rl)?;
+                    } else {
+                        println!("Banner updated: {}", res.banner_url);
+                    }
+                }
             }
         }
 

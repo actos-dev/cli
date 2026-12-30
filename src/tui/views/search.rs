@@ -70,7 +70,14 @@ pub fn render_search(frame: &mut Frame, app: &mut App, area: Rect) {
                     format!("@{}", post.author.username),
                     Style::default().fg(Color::Cyan),
                 ),
-                Span::raw(format!("  [Score: {}]", post.score)),
+                Span::raw(if post.content_type == "post" {
+                    format!(
+                        "  [Score: {}, Comments: {}, Opens: {}]",
+                        post.score, post.comment_count, post.open_count
+                    )
+                } else {
+                    format!("  [Score: {}]", post.score)
+                }),
             ]);
 
             ListItem::new(line)

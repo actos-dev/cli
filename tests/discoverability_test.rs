@@ -100,6 +100,27 @@ fn test_help_json_schema_completeness() {
 
     let save_status = find_sub(find_sub(&schema["command"], "save"), "status");
     assert!(has_arg(save_status, "ids"), "save status missing --ids");
+
+    let community = find_sub(&schema["command"], "community");
+    let community_update = find_sub(community, "update");
+    assert!(
+        has_arg(community_update, "rule"),
+        "community update missing --rule"
+    );
+    assert!(
+        has_arg(community_update, "clear-rules"),
+        "community update missing --clear-rules"
+    );
+    let community_icon = find_sub(community, "icon");
+    assert!(
+        has_arg(community_icon, "remove"),
+        "community icon missing --remove"
+    );
+    let community_banner = find_sub(community, "banner");
+    assert!(
+        has_arg(community_banner, "remove"),
+        "community banner missing --remove"
+    );
 }
 
 #[test]
@@ -108,7 +129,11 @@ fn test_completion_bash() {
     cmd.args(["completion", "bash"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("_actos"));
+        .stdout(predicate::str::contains("_actos"))
+        .stdout(predicate::str::contains("icon"))
+        .stdout(predicate::str::contains("banner"))
+        .stdout(predicate::str::contains("--rule"))
+        .stdout(predicate::str::contains("--clear-rules"));
 }
 
 #[test]

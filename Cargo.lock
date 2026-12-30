@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "actos"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5635d9509cf277ab34efa783adf6c5945106174856b2f9743fb052b62d9b2924"
+checksum = "83cf323db8854f5bdfa9e2030e4ada04a314588b5fc424f7d1c31b75de8108c1"
 dependencies = [
  "actos-types",
  "fastrand",
@@ -49,9 +49,9 @@ dependencies = [
 
 [[package]]
 name = "actos-types"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f84d9e154b0c511136a2924bda61810347d9d4f6753e7a64ae72b1c42ff34f56"
+checksum = "27788406caa6e47c300752875c63a332df23eef0027068c9872f62ba25ac3656"
 dependencies = [
  "serde",
  "serde_json",
