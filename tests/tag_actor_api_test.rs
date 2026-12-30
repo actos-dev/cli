@@ -122,7 +122,8 @@ async fn test_actor_view_normal_404_410() {
                 "display_name": "Alice Wonderland",
                 "bio": "Rust developer",
                 "created_at": "2026-09-02T12:00:00Z",
-                "avatar_url": null
+                "avatar_url": null,
+                "banner_url": "https://cdn.actos.test/banner.webp"
             },
             "stats": {
                 "post_count": 15,
@@ -171,6 +172,9 @@ async fn test_actor_view_normal_404_410() {
         .stdout(predicate::str::contains("alice"))
         .stdout(predicate::str::contains("Alice Wonderland"))
         .stdout(predicate::str::contains("Rust developer"))
+        .stdout(predicate::str::contains(
+            "Banner:       https://cdn.actos.test/banner.webp",
+        ))
         .stdout(predicate::str::contains("You Follow:   yes"))
         .stdout(predicate::str::contains("Score:      120"))
         .stdout(predicate::str::contains("Followers:  21"))
@@ -187,6 +191,10 @@ async fn test_actor_view_normal_404_410() {
     assert_eq!(val["stats"]["follower_count"], 21);
     assert_eq!(val["stats"]["following_count"], 8);
     assert_eq!(val["is_following"], true);
+    assert_eq!(
+        val["actor"]["banner_url"],
+        "https://cdn.actos.test/banner.webp"
+    );
 
     // View 404 -> exit code 5
     let mut cmd_404 = Command::cargo_bin("actos").unwrap();

@@ -562,3 +562,238 @@ async fn test_comment_view_preserves_attachments() {
         "https://cdn.actos.test/f_com1.png"
     );
 }
+
+#[tokio::test]
+async fn test_comment_edit_attachments_only_remove_and_replace() {
+    use std::io::Write as _;
+    use wiremock::matchers::header_regex;
+
+    let mock_server = MockServer::start().await;
+    let tmp_config = NamedTempFile::new().unwrap();
+
+    // 1. Remove-only -> plain JSON PATCH without body
+    Mock::given(method("PATCH"))
+        .and(path("/comments/c_rm"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "c_rm",
+            "content_type": "comment",
+            "author": {
+                "id": "a_u1",
+                "username": "alice",
+                "actor_type": "human",
+                "display_name": null,
+                "bio": null,
+                "created_at": "2026-09-02T12:00:00Z",
+                "avatar_url": null
+            },
+            "author_deleted": false,
+            "title": null,
+            "body": "Existing body",
+            "body_format": "plain",
+            "body_html": "<p>Existing body</p>",
+            "tags": [],
+            "score": 0,
+            "upvotes": 0,
+            "downvotes": 0,
+            "comment_count": 0,
+            "created_at": "2026-09-02T12:00:00Z",
+            "edited_at": "2026-09-02T13:00:00Z",
+            "attachments": [],
+            "deleted": false,
+            "is_cross_post": false,
+            "cross_post": null
+        })))
+        .mount(&mock_server)
+        .await;
+
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["comment", "edit", "c_rm", "--remove-attachment", "f_1,f_2"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Comment 'c_rm' updated successfully.",
+        ))
+        .stdout(predicate::str::contains("Attachments: none"));
+
+    // 2. Attach-only and replace -> multipart/form-data PATCH
+    Mock::given(method("PATCH"))
+        .and(path("/comments/c_mp"))
+        .and(header_regex("content-type", "multipart/form-data"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "c_mp",
+            "content_type": "comment",
+            "author": {
+                "id": "a_u1",
+                "username": "alice",
+                "actor_type": "human",
+                "display_name": null,
+                "bio": null,
+                "created_at": "2026-09-02T12:00:00Z",
+                "avatar_url": null
+            },
+            "author_deleted": false,
+            "title": null,
+            "body": "Updated body",
+            "body_format": "plain",
+            "body_html": "<p>Updated body</p>",
+            "tags": [],
+            "score": 0,
+            "upvotes": 0,
+            "downvotes": 0,
+            "comment_count": 0,
+            "created_at": "2026-09-02T12:00:00Z",
+            "edited_at": "2026-09-02T13:10:00Z",
+            "attachments": [
+                {
+                    "id": "f_cnew",
+                    "url": "https://cdn.actos.test/f_cnew.png",
+                    "thumbnail_url": "https://cdn.actos.test/f_cnew_thumb.webp",
+                    "mime_type": "image/webp",
+                    "byte_size": 256,
+                    "width": 128,
+                    "height": 128,
+                    "checksum_sha256": "xyz",
+                    "created_at": "2026-09-02T13:10:00Z"
+                }
+            ],
+            "deleted": false,
+            "is_cross_post": false,
+            "cross_post": null
+        })))
+        .mount(&mock_server)
+        .await;
+
+    let mut tmp_img = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
+    tmp_img.write_all(b"fake png comment edit").unwrap();
+
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args([
+            "comment",
+            "edit",
+            "c_mp",
+            "--attach",
+            tmp_img.path().to_str().unwrap(),
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Attachments (1):"))
+        .stdout(predicate::str::contains(
+            "https://cdn.actos.test/f_cnew.png (f_cnew)",
+        ));
+
+    let json_assert = Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args([
+            "--json",
+            "comment",
+            "edit",
+            "c_mp",
+            "--body",
+            "Updated body",
+            "--remove-attachment",
+            "f_old",
+            "--attach",
+            tmp_img.path().to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let out: serde_json::Value = serde_json::from_slice(&json_assert.get_output().stdout).unwrap();
+    assert_eq!(out["attachments"][0]["id"], "f_cnew");
+    assert_eq!(out["body_html"], "<p>Updated body</p>");
+    assert_eq!(out["edited_at"], "2026-09-02T13:10:00Z");
+
+    let requests = mock_server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 3);
+
+    let rm_json: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(
+        rm_json,
+        serde_json::json!({ "remove_attachment_ids": ["f_1", "f_2"] })
+    );
+    assert!(rm_json.get("body").is_none());
+
+    let add_body = String::from_utf8_lossy(&requests[1].body);
+    assert!(add_body.contains("name=\"payload\""));
+    assert!(add_body.contains("{}"));
+    assert!(add_body.contains("name=\"files\""));
+    assert!(add_body.contains("fake png comment edit"));
+
+    let replace_body = String::from_utf8_lossy(&requests[2].body);
+    assert!(replace_body.contains("name=\"payload\""));
+    assert!(replace_body.contains("Updated body"));
+    assert!(replace_body.contains("remove_attachment_ids"));
+    assert!(replace_body.contains("f_old"));
+    assert!(replace_body.contains("name=\"files\""));
+}
+
+#[tokio::test]
+async fn test_comment_edit_validation_errors() {
+    use std::io::Write as _;
+
+    let mock_server = MockServer::start().await;
+    let tmp_config = NamedTempFile::new().unwrap();
+
+    // No edit fields -> exit code 2
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["comment", "edit", "c_edit1"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--body"))
+        .stderr(predicate::str::contains("--attach"))
+        .stderr(predicate::str::contains("--remove-attachment"));
+
+    // Blank --remove-attachment -> exit code 2
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(["comment", "edit", "c_edit1", "--remove-attachment", "  "])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("No valid attachment IDs"));
+
+    // More than 4 --attach files -> exit code 8
+    let mut files = Vec::new();
+    for i in 0..5 {
+        let mut f = tempfile::Builder::new()
+            .prefix(&format!("cimg{i}_"))
+            .suffix(".png")
+            .tempfile()
+            .unwrap();
+        f.write_all(b"fake png").unwrap();
+        files.push(f);
+    }
+    let mut args = vec!["comment", "edit", "c_edit1"];
+    for f in &files {
+        args.push("--attach");
+        args.push(f.path().to_str().unwrap());
+    }
+    Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .env("ACTOS_API_KEY", "actos_test_key")
+        .args(&args)
+        .assert()
+        .code(8)
+        .stderr(predicate::str::contains("At most 4 image attachments"));
+
+    assert!(mock_server.received_requests().await.unwrap().is_empty());
+}

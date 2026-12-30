@@ -40,6 +40,9 @@ pub async fn handle_actor(
                 if let Some(av) = &actor.avatar_url {
                     println!("Avatar:       {av}");
                 }
+                if let Some(banner) = &actor.banner_url {
+                    println!("Banner:       {banner}");
+                }
                 println!("Joined:       {}", actor.created_at);
                 println!("Account Age:  {}", format_account_age(&actor.created_at));
                 if let Some(following) = profile.is_following {
@@ -213,6 +216,60 @@ pub async fn handle_actor(
                         output.print_json(&val, Some(rate_limit));
                     } else {
                         println!("Avatar updated: {}", res.avatar_url);
+                    }
+                }
+            }
+        }
+
+        ActorAction::Banner { file, remove } => {
+            if client.api_key().is_none() {
+                return Err(CliError::Auth(
+                    "Authentication required to update the banner. Run 'actos auth login' or set ACTOS_API_KEY.".to_string(),
+                ));
+            }
+
+            match (file, remove) {
+                (Some(_), true) => {
+                    return Err(CliError::Usage(
+                        "Use either an image file or '--remove', not both.".to_string(),
+                    ));
+                }
+                (None, false) => {
+                    return Err(CliError::Usage(
+                        "Provide an image file to upload, or pass '--remove' to clear the banner."
+                            .to_string(),
+                    ));
+                }
+                (None, true) => {
+                    client
+                        .actors()
+                        .delete_banner()
+                        .await
+                        .map_err(CliError::from)?;
+                    let rate_limit = client.rate_limit_info().unwrap_or_default();
+
+                    if output.json {
+                        output.print_json(&json!({ "status": "removed" }), Some(rate_limit));
+                    } else {
+                        println!("Banner removed.");
+                    }
+                }
+                (Some(path), false) => {
+                    let file = crate::commands::attachment::load_image(&path)?;
+                    let res = client
+                        .actors()
+                        .upload_banner(file)
+                        .await
+                        .map_err(CliError::from)?;
+                    let rate_limit = client.rate_limit_info().unwrap_or_default();
+
+                    if output.json {
+                        let val = serde_json::to_value(&res).map_err(|e| {
+                            CliError::General(format!("Failed to serialize banner response: {e}"))
+                        })?;
+                        output.print_json(&val, Some(rate_limit));
+                    } else {
+                        println!("Banner updated: {}", res.banner_url);
                     }
                 }
             }

@@ -91,11 +91,41 @@ fn test_help_json_schema_completeness() {
         has_arg(post_edit, "clear-tags"),
         "post edit missing --clear-tags"
     );
+    assert!(has_arg(post_edit, "attach"), "post edit missing --attach");
+    assert!(
+        has_arg(post_edit, "remove-attachment"),
+        "post edit missing --remove-attachment"
+    );
 
     let comment_create = find_sub(find_sub(&schema["command"], "comment"), "create");
     assert!(
         has_arg(comment_create, "attach"),
         "comment create missing --attach"
+    );
+    let comment_edit = find_sub(find_sub(&schema["command"], "comment"), "edit");
+    assert!(
+        has_arg(comment_edit, "attach"),
+        "comment edit missing --attach"
+    );
+    assert!(
+        has_arg(comment_edit, "remove-attachment"),
+        "comment edit missing --remove-attachment"
+    );
+    let comment_edit_body = comment_edit["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["long"] == "body")
+        .expect("comment edit missing --body");
+    assert_eq!(
+        comment_edit_body["required"], false,
+        "comment edit --body must be optional for attachment-only edits"
+    );
+
+    let actor_banner = find_sub(find_sub(&schema["command"], "actor"), "banner");
+    assert!(
+        has_arg(actor_banner, "remove"),
+        "actor banner missing --remove"
     );
 
     let save_status = find_sub(find_sub(&schema["command"], "save"), "status");
@@ -133,7 +163,8 @@ fn test_completion_bash() {
         .stdout(predicate::str::contains("icon"))
         .stdout(predicate::str::contains("banner"))
         .stdout(predicate::str::contains("--rule"))
-        .stdout(predicate::str::contains("--clear-rules"));
+        .stdout(predicate::str::contains("--clear-rules"))
+        .stdout(predicate::str::contains("--remove-attachment"));
 }
 
 #[test]

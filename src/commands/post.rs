@@ -194,13 +194,11 @@ pub async fn handle_post(
                     post.open_count,
                     post.impression_count
                 );
-                if let Some(attachments) = &post.attachments
-                    && !attachments.is_empty()
-                {
-                    println!("Attachments ({}):", attachments.len());
-                    for att in attachments {
-                        println!("  - {} ({})", att.url, att.id);
-                    }
+                if let Some(attachments) = &post.attachments {
+                    crate::commands::attachment::print_attachments_summary(
+                        Some(attachments.as_slice()),
+                        false,
+                    );
                 }
                 if post.is_cross_post {
                     match &post.cross_post {
@@ -242,6 +240,8 @@ pub async fn handle_post(
             body,
             tags,
             clear_tags,
+            attach,
+            remove_attachments,
         } => {
             if client.api_key().is_none() {
                 return Err(CliError::Auth(
@@ -264,9 +264,13 @@ pub async fn handle_post(
                 None
             };
 
-            if title.is_none() && body.is_none() && tags_patch.is_none() {
+            let remove_ids =
+                crate::commands::attachment::parse_remove_attachments(&remove_attachments)?;
+            let attachments_touched = !remove_ids.is_empty() || !attach.is_empty();
+
+            if title.is_none() && body.is_none() && tags_patch.is_none() && !attachments_touched {
                 return Err(CliError::Usage(
-                    "At least one of '--title', '--body', '--tag', or '--clear-tags' must be provided for editing."
+                    "At least one of '--title', '--body', '--tag', '--clear-tags', '--attach', or '--remove-attachment' must be provided for editing."
                         .to_string(),
                 ));
             }
@@ -277,6 +281,7 @@ pub async fn handle_post(
             } else {
                 None
             };
+            let files = crate::commands::attachment::load_images(&attach, "post")?;
 
             let mut builder = client.posts().update(&content_id);
             if let Some(t) = title {
@@ -292,6 +297,12 @@ pub async fn handle_post(
                     builder = builder.tags(t_list);
                 }
             }
+            if !remove_ids.is_empty() {
+                builder = builder.remove_attachment_ids(remove_ids);
+            }
+            if !files.is_empty() {
+                builder = builder.files(files);
+            }
 
             let post = builder.send().await.map_err(CliError::from)?;
             let rl = client.rate_limit_info().unwrap_or_default();
@@ -302,6 +313,12 @@ pub async fn handle_post(
                 output.print_json(&val, Some(rl));
             } else {
                 println!("Post '{content_id}' updated successfully.");
+                if attachments_touched {
+                    crate::commands::attachment::print_attachments_summary(
+                        post.attachments.as_deref(),
+                        true,
+                    );
+                }
             }
         }
 
