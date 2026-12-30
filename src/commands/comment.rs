@@ -135,6 +135,14 @@ pub async fn handle_comment(
                     "Score:    {} (+{} / -{}) | Comments: {}",
                     comment.score, comment.upvotes, comment.downvotes, comment.comment_count
                 );
+                if let Some(attachments) = &comment.attachments
+                    && !attachments.is_empty()
+                {
+                    println!("Attachments ({}):", attachments.len());
+                    for att in attachments {
+                        println!("  - {} ({})", att.url, att.id);
+                    }
+                }
 
                 if !detail.ancestors.is_empty() {
                     println!("\nBreadcrumb:");

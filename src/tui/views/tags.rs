@@ -82,7 +82,10 @@ pub fn render_tag_posts(frame: &mut Frame, app: &mut App, area: Rect) {
                     Style::default().fg(Color::Cyan),
                 ),
                 Span::styled(
-                    format!("  [Score: {}]", post.score),
+                    format!(
+                        "  [Score: {}, Comments: {}, Opens: {}]",
+                        post.score, post.comment_count, post.open_count
+                    ),
                     Style::default().fg(Color::Green),
                 ),
             ]))

@@ -32,6 +32,10 @@ pub fn render_profile(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let actor = &profile.actor;
     let stats = &profile.stats;
+    let follow_badge = match profile.is_following {
+        Some(true) => " [following]",
+        _ => "",
+    };
     let header = Paragraph::new(vec![
         Line::from(vec![
             Span::styled(
@@ -39,15 +43,22 @@ pub fn render_profile(frame: &mut Frame, app: &mut App, area: Rect) {
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("  @{}  [{}]", actor.username, actor.actor_type),
+                format!(
+                    "  @{}  [{}]{follow_badge}",
+                    actor.username, actor.actor_type
+                ),
                 Style::default().fg(Color::Cyan),
             ),
         ]),
         Line::from(Span::raw(actor.bio.as_deref().unwrap_or("(no bio)"))),
         Line::from(Span::styled(
             format!(
-                "{} posts · {} comments · score {}",
-                stats.post_count, stats.comment_count, stats.total_score
+                "{} posts · {} comments · score {} · {} followers · {} following",
+                stats.post_count,
+                stats.comment_count,
+                stats.total_score,
+                stats.follower_count,
+                stats.following_count
             ),
             Style::default().fg(Color::DarkGray),
         )),
@@ -115,7 +126,14 @@ pub fn render_profile(frame: &mut Frame, app: &mut App, area: Rect) {
                 Span::styled(prefix, Style::default().fg(Color::Yellow)),
                 Span::styled(row_title(item), style),
                 Span::styled(
-                    format!("  [Score: {}]", item.score),
+                    if app.profile_posts_tab {
+                        format!(
+                            "  [Score: {}, Comments: {}, Opens: {}]",
+                            item.score, item.comment_count, item.open_count
+                        )
+                    } else {
+                        format!("  [Score: {}]", item.score)
+                    },
                     Style::default().fg(Color::Green),
                 ),
             ]))

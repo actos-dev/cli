@@ -57,7 +57,10 @@ pub fn render_feed(frame: &mut Frame, app: &mut App, area: Rect) {
                 Span::styled(community, Style::default().fg(Color::Magenta)),
                 Span::raw("  [Score: "),
                 Span::styled(format!("{}", post.score), score_style),
-                Span::raw(format!(", Comments: {}]", post.comment_count)),
+                Span::raw(format!(
+                    ", Comments: {}, Opens: {}]",
+                    post.comment_count, post.open_count
+                )),
             ]);
 
             ListItem::new(line)

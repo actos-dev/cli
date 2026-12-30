@@ -2,10 +2,12 @@ use crate::client::ApiClient;
 use crate::tui::mouse::MouseAction;
 use actos_sdk::actos_types::actor::ActorProfileResponse;
 use actos_sdk::actos_types::auth::ActorSummary;
+use actos_sdk::actos_types::community::CommunityDetail;
 use actos_sdk::actos_types::content::{CommentNodeResponse, ContentSummary};
 use actos_sdk::actos_types::notification::NotificationSummary;
 use actos_sdk::actos_types::tag::TagSummary;
 use ratatui::layout::Rect;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CurrentTab {
@@ -278,6 +280,8 @@ pub struct App {
     pub back_stack: Vec<CurrentTab>,
     pub feed: PagedList<ContentSummary>,
     pub selected_post: Option<ContentSummary>,
+    pub selected_community: Option<CommunityDetail>,
+    pub saved_ids: HashSet<String>,
     pub post_comments: Vec<CommentNodeResponse>,
     pub comment_order: Vec<String>,
     pub comment_selected: usize,
@@ -363,6 +367,8 @@ impl App {
             back_stack: Vec::new(),
             feed: PagedList::default(),
             selected_post: None,
+            selected_community: None,
+            saved_ids: HashSet::new(),
             post_comments: Vec::new(),
             comment_order: Vec::new(),
             comment_selected: 0,
@@ -437,8 +443,10 @@ impl App {
                         serde_json::from_value::<Vec<ContentSummary>>(posts_val.clone())
                 {
                     let n = posts.len();
+                    let ids: Vec<String> = posts.iter().map(|p| p.id.clone()).collect();
                     self.feed.set_items(posts);
                     self.feed.cursor = next;
+                    self.refresh_save_status(client, &ids).await;
                     self.status_message = format!("Feed loaded ({n} posts)");
                     return;
                 }
@@ -485,8 +493,10 @@ impl App {
                         serde_json::from_value::<Vec<ContentSummary>>(posts_val.clone())
                 {
                     let n = posts.len();
+                    let ids: Vec<String> = posts.iter().map(|p| p.id.clone()).collect();
                     self.feed.items.extend(posts);
                     self.feed.cursor = next;
+                    self.refresh_save_status(client, &ids).await;
                     self.status_message = format!("Loaded {n} older posts");
                 }
             }
@@ -606,8 +616,10 @@ impl App {
                     && let Ok(posts) = serde_json::from_value::<Vec<ContentSummary>>(list.clone())
                 {
                     let n = posts.len();
+                    let ids: Vec<String> = posts.iter().map(|p| p.id.clone()).collect();
                     self.tag_posts.set_items(posts);
                     self.tag_posts.cursor = next;
+                    self.refresh_save_status(client, &ids).await;
                     self.status_message = format!("#{name}: {n} posts");
                     return;
                 }
@@ -657,7 +669,7 @@ impl App {
         let Some(post) = self.tag_posts.selected_item().cloned() else {
             return;
         };
-        self.open_post_detail(client, post).await;
+        self.open_post_detail(client, post, true).await;
     }
 
     // ---------- Actors ----------
@@ -849,6 +861,9 @@ impl App {
                     && let Ok(items) = serde_json::from_value::<Vec<ContentSummary>>(list.clone())
                 {
                     let n = items.len();
+                    for item in &items {
+                        self.saved_ids.insert(item.id.clone());
+                    }
                     self.saves.set_items(items);
                     self.saves.cursor = next;
                     self.status_message = format!("Saves loaded ({n})");
@@ -891,13 +906,37 @@ impl App {
         self.open_content(client, &id).await;
     }
 
+    /// Queries `GET /me/saves/status` in batches of up to 100 IDs when
+    /// authenticated to initialize TUI save controls. Errors are ignored so
+    /// list views remain usable if the optional status call fails.
+    pub async fn refresh_save_status(&mut self, client: &ApiClient, ids: &[String]) {
+        if client.api_key().is_none() || ids.is_empty() {
+            return;
+        }
+        for chunk in ids.chunks(100) {
+            let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
+            if let Ok(res) = client.saves().status(&refs).await {
+                let returned: HashSet<&str> = res.saved.iter().map(String::as_str).collect();
+                for id in chunk {
+                    if returned.contains(id.as_str()) {
+                        self.saved_ids.insert(id.clone());
+                    } else {
+                        self.saved_ids.remove(id);
+                    }
+                }
+            }
+        }
+    }
+
     /// İçeriği türüne göre açar: post doğrudan, yorum ata zincirinden
     /// kök post'a giderek (web-lite kuralı).
+    /// Fetching `GET /posts/{id}` already counts as an open on the server, so
+    /// `open_post_detail` is called with `report_open = false` to avoid double counting.
     pub async fn open_content(&mut self, client: &ApiClient, id: &str) {
         if let Ok((val, _)) = client.get_json(&format!("/posts/{id}"), None).await
             && let Ok(post) = serde_json::from_value::<ContentSummary>(val)
         {
-            self.open_post_detail(client, post).await;
+            self.open_post_detail(client, post, false).await;
             return;
         }
         if let Ok((val, _)) = client.get_json(&format!("/comments/{id}"), None).await
@@ -911,7 +950,7 @@ impl App {
             if let Ok((pval, _)) = client.get_json(&format!("/posts/{root_id}"), None).await
                 && let Ok(post) = serde_json::from_value::<ContentSummary>(pval)
             {
-                self.open_post_detail(client, post).await;
+                self.open_post_detail(client, post, false).await;
                 return;
             }
         }
@@ -919,14 +958,36 @@ impl App {
     }
 
     /// Seçili postu Detail yığınına açar (yorumlarla birlikte).
-    pub async fn open_post_detail(&mut self, client: &ApiClient, post: ContentSummary) {
+    ///
+    /// Pass `report_open = true` only when opening a post from an already-loaded
+    /// list (so `POST /views` reports the open). Callers that just fetched
+    /// `GET /posts/{id}` must pass `false` because the server already counted it.
+    pub async fn open_post_detail(
+        &mut self,
+        client: &ApiClient,
+        post: ContentSummary,
+        report_open: bool,
+    ) {
         let post_id = post.id.clone();
+        let community_name = post.community.as_ref().map(|c| c.name.clone());
         self.selected_post = Some(post);
+        self.selected_community = None;
         self.detail_scroll = 0;
         self.detail_lines = 0;
         self.overlay = None;
         self.back_stack.push(self.current_tab);
         self.current_tab = CurrentTab::Detail;
+
+        if report_open {
+            let _ = client.views().report_opens(&[post_id.as_str()]).await;
+        }
+        if !self.saved_ids.contains(&post_id) {
+            self.refresh_save_status(client, std::slice::from_ref(&post_id))
+                .await;
+        }
+        if let Some(name) = community_name {
+            self.selected_community = client.communities().get(&name).await.ok();
+        }
 
         self.status_message = format!("Loading comments for {post_id}...");
         let comments_path = format!("/posts/{post_id}/comments");
@@ -955,7 +1016,7 @@ impl App {
         let Some(post) = self.feed.selected_item().cloned() else {
             return;
         };
-        self.open_post_detail(client, post).await;
+        self.open_post_detail(client, post, true).await;
     }
 
     pub async fn perform_search(&mut self, client: &ApiClient) {
@@ -989,7 +1050,9 @@ impl App {
                         serde_json::from_value::<Vec<ContentSummary>>(results_val.clone())
                 {
                     let n = results.len();
+                    let ids: Vec<String> = results.iter().map(|p| p.id.clone()).collect();
                     self.search.set_items(results);
+                    self.refresh_save_status(client, &ids).await;
                     self.status_message = format!("Found {n} results");
                     return;
                 }
@@ -1083,8 +1146,10 @@ impl App {
                     && let Ok(items) = serde_json::from_value::<Vec<ContentSummary>>(list.clone())
                 {
                     let n = items.len();
+                    let ids: Vec<String> = items.iter().map(|p| p.id.clone()).collect();
                     self.profile_posts.set_items(items);
                     self.profile_posts.cursor = next;
+                    self.refresh_save_status(client, &ids).await;
                     self.status_message = format!("@{target}: {n} {kind}");
                     return;
                 }
@@ -1454,7 +1519,7 @@ impl App {
                         match serde_json::from_value::<ContentSummary>(val) {
                             Ok(post) => {
                                 let id = post.id.clone();
-                                self.open_post_detail(client, post).await;
+                                self.open_post_detail(client, post, false).await;
                                 self.status_message = format!("Published {id}.");
                             }
                             Err(_) => {
@@ -1639,6 +1704,11 @@ impl App {
             .await
         {
             Ok(_) => {
+                if save {
+                    self.saved_ids.insert(post_id);
+                } else {
+                    self.saved_ids.remove(&post_id);
+                }
                 self.status_message = if save {
                     "Saved.".to_string()
                 } else {
@@ -1735,6 +1805,8 @@ mod tests {
             back_stack: Vec::new(),
             feed: PagedList::default(),
             selected_post: None,
+            selected_community: None,
+            saved_ids: HashSet::new(),
             post_comments: Vec::new(),
             comment_order: Vec::new(),
             comment_selected: 0,
@@ -2155,5 +2227,100 @@ mod tests {
         assert!(!app.profile_posts_tab);
         app.cycle_profile_tab();
         assert!(app.profile_posts_tab);
+    }
+
+    #[tokio::test]
+    async fn test_open_selected_post_reports_view_and_open_content_does_not() {
+        let server = wiremock::MockServer::start().await;
+
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/views"))
+            .respond_with(wiremock::ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/posts/c_test1/comments"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"comments": [], "next_cursor": null})),
+            )
+            .mount(&server)
+            .await;
+
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/posts/c_test1"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::to_value(test_post()).unwrap()),
+            )
+            .mount(&server)
+            .await;
+
+        let client = crate::client::ApiClient::new(server.uri(), None, 30, false, false)
+            .expect("mock client builds");
+
+        // 1. Opening from already-loaded feed sends POST /views with opens=[id]
+        let mut app = test_app();
+        app.feed.set_items(vec![test_post()]);
+        app.open_selected_post(&client).await;
+
+        // 2. Opening via open_content (which fetches GET /posts/{id}) must NOT send POST /views
+        app.open_content(&client, "c_test1").await;
+
+        let requests = server.received_requests().await.unwrap();
+        let view_requests: Vec<_> = requests
+            .iter()
+            .filter(|r| r.url.path() == "/views")
+            .collect();
+        assert_eq!(
+            view_requests.len(),
+            1,
+            "expected POST /views only once (for loaded list open, not GET /posts/{{id}})"
+        );
+        let body: serde_json::Value = serde_json::from_slice(&view_requests[0].body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({ "impressions": [], "opens": ["c_test1"] })
+        );
+    }
+
+    #[tokio::test]
+    async fn test_refresh_feed_initializes_save_status() {
+        let server = wiremock::MockServer::start().await;
+
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/feed"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "posts": [serde_json::to_value(test_post()).unwrap()],
+                    "next_cursor": null
+                })),
+            )
+            .mount(&server)
+            .await;
+
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/me/saves/status"))
+            .and(wiremock::matchers::query_param("content_ids", "c_test1"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "saved": ["c_test1"] })),
+            )
+            .mount(&server)
+            .await;
+
+        let client = crate::client::ApiClient::new(
+            server.uri(),
+            Some("actos_test".to_string()),
+            30,
+            false,
+            false,
+        )
+        .expect("mock client builds");
+
+        let mut app = test_app();
+        app.refresh_feed(&client).await;
+        assert!(app.saved_ids.contains("c_test1"));
     }
 }

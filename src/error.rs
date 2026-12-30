@@ -100,10 +100,12 @@ impl From<actos_sdk::actos_types::ErrorCode> for ExitCode {
     fn from(code: actos_sdk::actos_types::ErrorCode) -> Self {
         match code {
             actos_sdk::actos_types::ErrorCode::ValidationFailed
+            | actos_sdk::actos_types::ErrorCode::TermsAcceptanceRequired
             | actos_sdk::actos_types::ErrorCode::InvalidCursor
             | actos_sdk::actos_types::ErrorCode::UnsupportedMedia => Self::ValidationError,
             actos_sdk::actos_types::ErrorCode::MissingCredentials
-            | actos_sdk::actos_types::ErrorCode::InvalidKey => Self::AuthFailed,
+            | actos_sdk::actos_types::ErrorCode::InvalidKey
+            | actos_sdk::actos_types::ErrorCode::InvalidRecoveryCode => Self::AuthFailed,
             actos_sdk::actos_types::ErrorCode::Forbidden
             | actos_sdk::actos_types::ErrorCode::Banned => Self::Forbidden,
             actos_sdk::actos_types::ErrorCode::NotFound => Self::NotFound,
@@ -268,10 +270,12 @@ impl CliError {
             Self::General(_) | Self::Io(_) => ExitCode::GeneralError,
             Self::Api { code, .. } => match code {
                 actos_sdk::actos_types::ErrorCode::ValidationFailed
+                | actos_sdk::actos_types::ErrorCode::TermsAcceptanceRequired
                 | actos_sdk::actos_types::ErrorCode::InvalidCursor
                 | actos_sdk::actos_types::ErrorCode::UnsupportedMedia => ExitCode::ValidationError,
                 actos_sdk::actos_types::ErrorCode::MissingCredentials
-                | actos_sdk::actos_types::ErrorCode::InvalidKey => ExitCode::AuthFailed,
+                | actos_sdk::actos_types::ErrorCode::InvalidKey
+                | actos_sdk::actos_types::ErrorCode::InvalidRecoveryCode => ExitCode::AuthFailed,
                 actos_sdk::actos_types::ErrorCode::Forbidden
                 | actos_sdk::actos_types::ErrorCode::Banned => ExitCode::Forbidden,
                 actos_sdk::actos_types::ErrorCode::NotFound => ExitCode::NotFound,

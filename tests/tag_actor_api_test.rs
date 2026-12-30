@@ -122,12 +122,16 @@ async fn test_actor_view_normal_404_410() {
                 "display_name": "Alice Wonderland",
                 "bio": "Rust developer",
                 "created_at": "2026-09-02T12:00:00Z",
+                "avatar_url": null
             },
             "stats": {
                 "post_count": 15,
                 "comment_count": 30,
-                "total_score": 120
-            }
+                "total_score": 120,
+                "follower_count": 21,
+                "following_count": 8
+            },
+            "is_following": true
         })))
         .mount(&mock_server)
         .await;
@@ -167,7 +171,22 @@ async fn test_actor_view_normal_404_410() {
         .stdout(predicate::str::contains("alice"))
         .stdout(predicate::str::contains("Alice Wonderland"))
         .stdout(predicate::str::contains("Rust developer"))
-        .stdout(predicate::str::contains("Score:      120"));
+        .stdout(predicate::str::contains("You Follow:   yes"))
+        .stdout(predicate::str::contains("Score:      120"))
+        .stdout(predicate::str::contains("Followers:  21"))
+        .stdout(predicate::str::contains("Following:  8"));
+
+    let assert_json = Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .args(["--json", "actor", "view", "alice"])
+        .assert()
+        .success();
+    let val: serde_json::Value = serde_json::from_slice(&assert_json.get_output().stdout).unwrap();
+    assert_eq!(val["stats"]["follower_count"], 21);
+    assert_eq!(val["stats"]["following_count"], 8);
+    assert_eq!(val["is_following"], true);
 
     // View 404 -> exit code 5
     let mut cmd_404 = Command::cargo_bin("actos").unwrap();

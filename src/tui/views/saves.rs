@@ -39,6 +39,17 @@ pub fn render_saves(frame: &mut Frame, app: &mut App, area: Rect) {
                     format!("@{}", item.author.username),
                     Style::default().fg(Color::Cyan),
                 ),
+                Span::styled(
+                    if item.content_type == "post" {
+                        format!(
+                            "  [Score: {}, Comments: {}, Opens: {}]",
+                            item.score, item.comment_count, item.open_count
+                        )
+                    } else {
+                        format!("  [Score: {}]", item.score)
+                    },
+                    Style::default().fg(Color::Green),
+                ),
             ]))
         })
         .collect();

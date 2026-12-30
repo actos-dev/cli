@@ -124,8 +124,23 @@ async fn test_post_view_200_and_url_parsing() {
             "upvotes": 5,
             "downvotes": 0,
             "comment_count": 0,
+            "impression_count": 42,
+            "open_count": 11,
             "created_at": "2026-09-02T12:00:00Z",
             "edited_at": null,
+            "attachments": [
+                {
+                    "id": "f_img1",
+                    "url": "https://cdn.actos.test/f_img1.webp",
+                    "thumbnail_url": "https://cdn.actos.test/f_img1_thumb.webp",
+                    "mime_type": "image/webp",
+                    "byte_size": 1234,
+                    "width": 640,
+                    "height": 480,
+                    "checksum_sha256": "def456",
+                    "created_at": "2026-09-02T12:00:00Z"
+                }
+            ],
             "deleted": false, "is_cross_post": false, "cross_post": null
         })))
         .mount(&mock_server)
@@ -140,7 +155,42 @@ async fn test_post_view_200_and_url_parsing() {
         .success()
         .stdout(predicate::str::contains("Harika Bir Gönderi"))
         .stdout(predicate::str::contains("Alice"))
-        .stdout(predicate::str::contains("Score:   5"));
+        .stdout(predicate::str::contains("Score:   5"))
+        .stdout(predicate::str::contains("Opens: 11"))
+        .stdout(predicate::str::contains("Impressions: 42"))
+        .stdout(predicate::str::contains(
+            "https://cdn.actos.test/f_img1.webp",
+        ));
+
+    // JSON mode preserves open_count, impression_count, and attachments
+    let assert = Command::cargo_bin("actos")
+        .unwrap()
+        .env("ACTOS_CONFIG", tmp_config.path())
+        .env("ACTOS_API_URL", mock_server.uri())
+        .args(["--json", "post", "view", "c_abc123"])
+        .assert()
+        .success();
+
+    let val: serde_json::Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+    assert_eq!(val["open_count"], 11);
+    assert_eq!(val["impression_count"], 42);
+    assert_eq!(
+        val["attachments"][0]["url"],
+        "https://cdn.actos.test/f_img1.webp"
+    );
+
+    // Outgoing requests identify as actos-cli via User-Agent suffix
+    let requests = mock_server.received_requests().await.unwrap();
+    let ua = requests[0]
+        .headers
+        .get("user-agent")
+        .expect("User-Agent header must be present")
+        .to_str()
+        .unwrap();
+    assert!(
+        ua.contains("actos-cli/"),
+        "expected User-Agent to identify CLI, got: {ua}"
+    );
 }
 
 #[tokio::test]
