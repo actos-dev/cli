@@ -153,9 +153,11 @@ fn test_render_profile_search_help() {
     let mut app = blank_app();
 
     app.current_tab = CurrentTab::Profile;
+    let mut actor = actor_json();
+    actor["banner_url"] = serde_json::json!("https://cdn.actos.test/banner.webp");
     app.profile_info = Some(
         serde_json::from_value(serde_json::json!({
-            "actor": actor_json(),
+            "actor": actor,
             "stats": {
                 "post_count": 5,
                 "comment_count": 9,
@@ -170,6 +172,7 @@ fn test_render_profile_search_help() {
     app.profile_username = Some("alice".to_string());
     let profile_text = screen_text(&mut app);
     assert!(profile_text.contains("@alice"));
+    assert!(profile_text.contains("Banner: https://cdn.actos.test/banner.webp"));
     assert!(profile_text.contains("42"));
     assert!(profile_text.contains("13 followers"));
     assert!(profile_text.contains("6 following"));

@@ -135,13 +135,11 @@ pub async fn handle_comment(
                     "Score:    {} (+{} / -{}) | Comments: {}",
                     comment.score, comment.upvotes, comment.downvotes, comment.comment_count
                 );
-                if let Some(attachments) = &comment.attachments
-                    && !attachments.is_empty()
-                {
-                    println!("Attachments ({}):", attachments.len());
-                    for att in attachments {
-                        println!("  - {} ({})", att.url, att.id);
-                    }
+                if let Some(attachments) = &comment.attachments {
+                    crate::commands::attachment::print_attachments_summary(
+                        Some(attachments.as_slice()),
+                        false,
+                    );
                 }
 
                 if !detail.ancestors.is_empty() {
@@ -173,21 +171,49 @@ pub async fn handle_comment(
             }
         },
 
-        CommentAction::Edit { id, body } => {
+        CommentAction::Edit {
+            id,
+            body,
+            attach,
+            remove_attachments,
+        } => {
             if client.api_key().is_none() {
                 return Err(CliError::Auth(
                     "Authentication required to edit a comment.".to_string(),
                 ));
             }
 
-            let comment_id = parse_content_id(&id);
-            let resolved_body = resolve_body_content(&body)?;
+            let remove_ids =
+                crate::commands::attachment::parse_remove_attachments(&remove_attachments)?;
+            let attachments_touched = !remove_ids.is_empty() || !attach.is_empty();
 
-            let comment = client
-                .comments()
-                .update(&comment_id, resolved_body)
-                .await
-                .map_err(CliError::from)?;
+            if body.is_none() && !attachments_touched {
+                return Err(CliError::Usage(
+                    "At least one of '--body', '--attach', or '--remove-attachment' must be provided for editing."
+                        .to_string(),
+                ));
+            }
+
+            let comment_id = parse_content_id(&id);
+            let resolved_body = if let Some(b) = body {
+                Some(resolve_body_content(&b)?)
+            } else {
+                None
+            };
+            let files = crate::commands::attachment::load_images(&attach, "comment")?;
+
+            let mut builder = client.comments().update(&comment_id);
+            if let Some(rb) = resolved_body {
+                builder = builder.body(rb);
+            }
+            if !remove_ids.is_empty() {
+                builder = builder.remove_attachment_ids(remove_ids);
+            }
+            if !files.is_empty() {
+                builder = builder.files(files);
+            }
+
+            let comment = builder.send().await.map_err(CliError::from)?;
             let rl = client.rate_limit_info().unwrap_or_default();
 
             if output.json {
@@ -196,6 +222,12 @@ pub async fn handle_comment(
                 output.print_json(&val, Some(rl));
             } else {
                 println!("Comment '{comment_id}' updated successfully.");
+                if attachments_touched {
+                    crate::commands::attachment::print_attachments_summary(
+                        comment.attachments.as_deref(),
+                        true,
+                    );
+                }
             }
         }
 

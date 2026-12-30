@@ -21,22 +21,23 @@ pub fn render_profile(frame: &mut Frame, app: &mut App, area: Rect) {
         return;
     };
 
+    let actor = &profile.actor;
+    let header_height = if actor.banner_url.is_some() { 8 } else { 7 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(7),
+            Constraint::Length(header_height),
             Constraint::Length(1),
             Constraint::Min(5),
         ])
         .split(area);
 
-    let actor = &profile.actor;
     let stats = &profile.stats;
     let follow_badge = match profile.is_following {
         Some(true) => " [following]",
         _ => "",
     };
-    let header = Paragraph::new(vec![
+    let mut header_lines = vec![
         Line::from(vec![
             Span::styled(
                 actor.display_name.as_deref().unwrap_or(&actor.username),
@@ -51,23 +52,30 @@ pub fn render_profile(frame: &mut Frame, app: &mut App, area: Rect) {
             ),
         ]),
         Line::from(Span::raw(actor.bio.as_deref().unwrap_or("(no bio)"))),
-        Line::from(Span::styled(
-            format!(
-                "{} posts · {} comments · score {} · {} followers · {} following",
-                stats.post_count,
-                stats.comment_count,
-                stats.total_score,
-                stats.follower_count,
-                stats.following_count
-            ),
+    ];
+    if let Some(banner) = &actor.banner_url {
+        header_lines.push(Line::from(Span::styled(
+            format!("Banner: {banner}"),
             Style::default().fg(Color::DarkGray),
-        )),
-        Line::from(Span::styled(
-            "f: follow · u: unfollow",
-            Style::default().fg(Color::DarkGray),
-        )),
-    ])
-    .block(Block::default().title(" Profile ").borders(Borders::ALL));
+        )));
+    }
+    header_lines.push(Line::from(Span::styled(
+        format!(
+            "{} posts · {} comments · score {} · {} followers · {} following",
+            stats.post_count,
+            stats.comment_count,
+            stats.total_score,
+            stats.follower_count,
+            stats.following_count
+        ),
+        Style::default().fg(Color::DarkGray),
+    )));
+    header_lines.push(Line::from(Span::styled(
+        "f: follow · u: unfollow",
+        Style::default().fg(Color::DarkGray),
+    )));
+    let header = Paragraph::new(header_lines)
+        .block(Block::default().title(" Profile ").borders(Borders::ALL));
     frame.render_widget(header, chunks[0]);
 
     let tabs = if app.profile_posts_tab {

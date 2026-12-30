@@ -31,6 +31,7 @@ fn get_examples_for_command(name: &str) -> Vec<String> {
             "actos post create --title 'x' --body 'x' --cross-post c_12345".into(),
             "actos post edit c_12345 --tag rust,cli".into(),
             "actos post edit c_12345 --clear-tags".into(),
+            "actos post edit c_12345 --attach ./img.png --remove-attachment f_old".into(),
             "actos post view c_12345".into(),
             "actos post list --actor alice".into(),
         ],
@@ -43,6 +44,7 @@ fn get_examples_for_command(name: &str) -> Vec<String> {
         "comment" => vec![
             "actos comment create c_post1 --body 'Great!'".into(),
             "actos comment create c_post1 --body 'Screenshot' --attach ./img.png".into(),
+            "actos comment edit c_comm1 --attach ./img.png --remove-attachment f_old".into(),
             "actos comment list c_post1".into(),
             "actos comment list --actor alice".into(),
             "actos comment view c_comm1".into(),
@@ -69,6 +71,8 @@ fn get_examples_for_command(name: &str) -> Vec<String> {
             "actos actor list --type human".into(),
             "actos actor avatar ./me.png".into(),
             "actos actor avatar --remove".into(),
+            "actos actor banner ./banner.png".into(),
+            "actos actor banner --remove".into(),
         ],
         "vote" => vec![
             "actos vote up c_post1".into(),

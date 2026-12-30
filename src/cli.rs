@@ -327,6 +327,20 @@ pub enum PostAction {
             help = "Clear all tags on the post (sends tags: [])"
         )]
         clear_tags: bool,
+        #[arg(
+            long = "attach",
+            action = clap::ArgAction::Append,
+            value_name = "FILE",
+            help = "New image file to append to the post (repeatable; max 4 total after edit)"
+        )]
+        attach: Vec<String>,
+        #[arg(
+            long = "remove-attachment",
+            action = clap::ArgAction::Append,
+            value_name = "ATTACHMENT_ID",
+            help = "Existing attachment ID (f_...) to remove (repeatable; comma/space-separated values are split)"
+        )]
+        remove_attachments: Vec<String>,
     },
     /// Deletes a post
     Delete {
@@ -552,8 +566,25 @@ pub enum CommentAction {
     Edit {
         /// Comment ID or URL
         id: String,
-        #[arg(long)]
-        body: String,
+        #[arg(
+            long,
+            help = "Updated comment body (text, '-' for stdin, or '@file.md' for a file)"
+        )]
+        body: Option<String>,
+        #[arg(
+            long = "attach",
+            action = clap::ArgAction::Append,
+            value_name = "FILE",
+            help = "New image file to append to the comment (repeatable; max 4 total after edit)"
+        )]
+        attach: Vec<String>,
+        #[arg(
+            long = "remove-attachment",
+            action = clap::ArgAction::Append,
+            value_name = "ATTACHMENT_ID",
+            help = "Existing attachment ID (f_...) to remove (repeatable; comma/space-separated values are split)"
+        )]
+        remove_attachments: Vec<String>,
     },
     /// Deletes a comment
     Delete {
@@ -656,6 +687,14 @@ pub enum ActorAction {
         /// Image file to upload (jpeg, png, gif or webp)
         file: Option<String>,
         /// Removes the current avatar instead of uploading one
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Uploads or removes your profile banner (dedicated banner endpoint)
+    Banner {
+        /// Image file to upload (jpeg, png, gif or webp; centre-cropped to 3:1 WebP)
+        file: Option<String>,
+        /// Removes the current banner instead of uploading one
         #[arg(long)]
         remove: bool,
     },
